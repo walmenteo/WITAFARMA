@@ -1,0 +1,13 @@
+# Dependências e builds
+node_modules/
+dist/
+
+# Configurações locais e segredos
+.env
+.env.*
+!.env.example
+
+# Logs e caches
+*.log
+.DS_Store
+.vscode/

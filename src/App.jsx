@@ -69,7 +69,14 @@ const LOSS_BOOK_KEY = 'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L';
 
 const lossBookSupabase = (() => {
   try {
-    return createClient(LOSS_BOOK_URL, LOSS_BOOK_KEY);
+    // Evita que uma resposta HTTP armazenada em cache seja reutilizada
+    // na consulta periódica do contador de perdas.
+    return createClient(LOSS_BOOK_URL, LOSS_BOOK_KEY, {
+      global: {
+        fetch: (input, init = {}) =>
+          fetch(input, { ...init, cache: 'no-store' })
+      }
+    });
   } catch {
     return null;
   }
@@ -267,6 +274,12 @@ function normalizeQuestionItem(q) {
       ? q.options
       : ['Sim', 'Não'];
 
+  const rawJustification = q.justificationByAnswer || {};
+  const normalizeJustificationRule = rule => ({
+    enabled: Boolean(rule?.enabled),
+    required: Boolean(rule?.enabled && rule?.required)
+  });
+
   return {
     ...q,
     audience,
@@ -274,6 +287,10 @@ function normalizeQuestionItem(q) {
     responseType,
     type: responseType === 'text' ? 'text' : 'choice',
     options,
+    justificationByAnswer: {
+      sim: normalizeJustificationRule(rawJustification.sim),
+      nao: normalizeJustificationRule(rawJustification.nao)
+    },
     requiredByShift: {
       diurno: Boolean(q.requiredByShift?.diurno),
       noturno: Boolean(q.requiredByShift?.noturno)
@@ -298,7 +315,18 @@ function questionResponseFormatLabel(q) {
   return opts.length ? opts.join(' / ') : 'Sim ou Não';
 }
 
-functfunction normalizeLossUnit(item) {
+function getQuestionJustificationRule(question, answer) {
+  const normalized = String(answer || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (normalized === 'sim') return question?.justificationByAnswer?.sim || null;
+  if (normalized === 'nao') return question?.justificationByAnswer?.nao || null;
+  return null;
+}
+
+function normalizeLossUnit(item) {
   const raw =
     item?.unidade_id ??
     item?.unit ??
@@ -417,9 +445,8 @@ export default function App() {
   });
   const [dismissedAlerts, setDismissedAlerts] = useState(() => read('pp_alert_dismissals_v1', {}));
   const [auditEvents, setAuditEvents] = useState(() => read('pp_audit_v1', []));
-  const [pendingLossCounts, setPendingLossCounts] = useState(() =>
-    getPendingLossCountsByUnit(read(KEYS.lossState, null))
-  );
+  const [pendingLossCounts, setPendingLossCounts] = useState({ surgery: 0, central: 0, total: 0 });
+  const [lossCountsFresh, setLossCountsFresh] = useState(false);
   const [lossTabNotice, setLossTabNotice] = useState('');
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudLabel, setCloudLabel] = useState('Conectando Supabase...');
@@ -430,6 +457,7 @@ export default function App() {
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
+  const lossRefreshRequestRef = useRef(0);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -486,50 +514,68 @@ export default function App() {
     }
   }, []);
 
- const refreshPendingLossCount = useCallback(async () => {
-    const localData = read(KEYS.lossState, null);
-    let counts = getPendingLossCountsByUnit(localData);
+  const refreshPendingLossCount = useCallback(async () => {
+    const requestId = ++lossRefreshRequestRef.current;
 
-    if (lossBookSupabase) {
-      try {
-        const { data, error } = await lossBookSupabase
-          .from('app_state')
-          .select('payload, updated_at')
-          .eq('id', 1)
-          .single();
-
-        if (!error && data && data.payload && typeof data.payload === 'object') {
-          const remoteCounts = getPendingLossCountsByUnit(data.payload);
-          save(KEYS.lossState, data.payload);
-          counts = remoteCounts;
-        }
-      } catch {
-        // mantém contagem local em caso de falha de rede
+    if (!lossBookSupabase) {
+      if (requestId === lossRefreshRequestRef.current) {
+        setLossCountsFresh(false);
       }
+      return null;
     }
 
-    setPendingLossCounts(counts);
-    return counts;
+    try {
+      const { data, error } = await lossBookSupabase
+        .from('app_state')
+        .select('payload, updated_at')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      // Uma consulta mais nova já foi iniciada: descarta esta resposta
+      // para impedir que dados antigos sobrescrevam o contador atualizado.
+      if (requestId !== lossRefreshRequestRef.current) return null;
+
+      const payload =
+        data?.payload && typeof data.payload === 'object'
+          ? data.payload
+          : null;
+
+      const hasRecordsArray =
+        Array.isArray(payload?.records) ||
+        Array.isArray(payload?.items) ||
+        Array.isArray(payload?.losses) ||
+        Array.isArray(payload);
+
+      // Ausência de registro ou payload inesperado não significa zero perdas.
+      if (!data || !payload || !hasRecordsArray) {
+        throw new Error('O Supabase não retornou a lista de perdas esperada.');
+      }
+
+      const counts = getPendingLossCountsByUnit(payload);
+
+      save(KEYS.lossState, payload);
+      setPendingLossCounts(counts);
+      setLossCountsFresh(true);
+      return counts;
+    } catch (error) {
+      // Só a consulta mais recente pode alterar o estado de sincronização.
+      if (requestId === lossRefreshRequestRef.current) {
+        console.warn('Não foi possível atualizar o aviso de perdas:', error);
+        setLossCountsFresh(false);
+      }
+      return null;
+    }
   }, []);
 
   useEffect(() => {
     refreshPendingLossCount();
-    const onStorage = e => {
-      if (e.key === KEYS.lossState) {
-        setPendingLossCounts(getPendingLossCountsByUnit(read(KEYS.lossState, null)));
-      }
-    };
-    const onFocus = () => {
-      refreshPendingLossCount();
-    };
-    const interval = setInterval(() => {
-      refreshPendingLossCount();
-    }, 6000);
-    window.addEventListener('storage', onStorage);
+    const onFocus = () => refreshPendingLossCount();
+    const interval = setInterval(() => refreshPendingLossCount(), 6000);
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(interval);
-      window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', onFocus);
     };
   }, [refreshPendingLossCount]);
@@ -679,11 +725,19 @@ export default function App() {
         }
       })();
 
-      const opened = window.open(targetUrl, 'caderno_de_perdas_tab', 'noopener,noreferrer');
+      const opened = window.open(targetUrl, 'caderno_de_perdas_tab');
       if (!opened) {
         setLossTabNotice(
           'O navegador bloqueou a abertura da nova aba do Caderno de Perdas. Permita pop-ups para este site ou abra o link diretamente.'
         );
+      } else {
+        // A abertura precisa retornar a referência para detectar bloqueio real.
+        // Depois disso, removemos a referência opener para evitar acesso à aba principal.
+        try {
+          opened.opener = null;
+        } catch {
+          // A aba já pode ter sido isolada pelo navegador.
+        }
       }
     },
     [current, session]
@@ -886,6 +940,7 @@ export default function App() {
                 responseType: questionResponseFormatLabel(previousQuestion || {}),
                 options: previousQuestion?.options || [],
                 requiredByShift: previousQuestion?.requiredByShift || {},
+                justificationByAnswer: previousQuestion?.justificationByAnswer || {},
                 category
               }
             : null,
@@ -896,6 +951,7 @@ export default function App() {
                 responseType: questionResponseFormatLabel(question || {}),
                 options: question?.options || [],
                 requiredByShift: question?.requiredByShift || {},
+                justificationByAnswer: question?.justificationByAnswer || {},
                 category
               }
             : null,
@@ -1318,6 +1374,7 @@ export default function App() {
               onCloseNotice={closeNotice}
               unreadThreads={unreadThreads}
               pendingLossCounts={pendingLossCounts}
+              pendingLossCountsFresh={lossCountsFresh}
               onOpenLossBook={openLossBookInOwnTab}
               onMessages={() => nav('messages')}
               onDismissAlert={dismissAlert}
@@ -2039,6 +2096,7 @@ function Dashboard({
   onOpen,
   unreadThreads = [],
   pendingLossCounts = { surgery: 0, central: 0, total: 0 },
+  pendingLossCountsFresh = false,
   onOpenLossBook,
   onMessages
 }) {
@@ -2132,7 +2190,24 @@ function Dashboard({
           </button>
         </section>
       )}
-      {pharmacist && pendingLossCounts.total > 0 && (
+      {pharmacist && !pendingLossCountsFresh && (
+        <section
+          className="incoming-message-banner"
+          role="status"
+          style={{ background: '#fff7ed', borderColor: '#fed7aa' }}
+        >
+          <div className="incoming-message-copy">
+            <span className="incoming-message-icon" style={{ background: '#ffedd5', color: '#9a3412' }}>
+              <CircleAlert size={19} />
+            </span>
+            <div>
+              <b>Caderno de Perdas · Situação não confirmada</b>
+              <span>Não foi possível atualizar a consulta ao Supabase. O aviso de pendências ficará indisponível até a próxima sincronização, para evitar exibir uma contagem antiga como atual.</span>
+            </div>
+          </div>
+        </section>
+      )}
+      {pharmacist && pendingLossCountsFresh && pendingLossCounts.total > 0 && (
         <section
           className="incoming-message-banner"
           role="status"
@@ -2362,6 +2437,7 @@ function PassageWizard({
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [values, setValues] = useState(initialData?.values || {});
   const [answers, setAnswers] = useState(initialData?.answers || {});
+  const [justifications, setJustifications] = useState(initialData?.justifications || {});
   const [comment, setComment] = useState('');
   const [editingCommentId, setEditingCommentId] = useState(null);
   const [comments, setComments] = useState(initialData?.comments || []);
@@ -2385,9 +2461,10 @@ function PassageWizard({
         audience: q.audience || (isPharmacistPassage ? 'pharmacist' : 'auxiliary'),
         responseType: q.responseType || (q.type === 'text' ? 'text' : 'boolean'),
         formatLabel: questionResponseFormatLabel(q),
-        answer: answers[q.id] ?? ''
+        answer: answers[q.id] ?? '',
+        justification: justifications[q.id] ?? ''
       })),
-    [activeQuestions, answers, isPharmacistPassage]
+    [activeQuestions, answers, justifications, isPharmacistPassage]
   );
 
   const buildPayload = useCallback(
@@ -2406,6 +2483,7 @@ function PassageWizard({
         orders,
         values,
         answers,
+        justifications,
         questionSnapshot,
         comments,
         status: 'draft',
@@ -2426,6 +2504,7 @@ function PassageWizard({
       orders,
       values,
       answers,
+      justifications,
       buildQuestionSnapshot,
       comments,
       user.name,
@@ -2449,7 +2528,7 @@ function PassageWizard({
     }, 650);
 
     return () => clearTimeout(timer);
-  }, [shift, orders, values, answers, comments, buildPayload]);
+  }, [shift, orders, values, answers, justifications, comments, buildPayload]);
 
   const saveOrder = () => {
     if (!orderNumber.trim()) {
@@ -2518,6 +2597,14 @@ function PassageWizard({
     activeQuestions.forEach(q => {
       if (isQuestionRequired(q, shift) && String(answers[q.id] ?? '').trim() === '') {
         missing.push(q.title);
+      }
+      const justificationRule = getQuestionJustificationRule(q, answers[q.id]);
+      if (
+        justificationRule?.enabled &&
+        justificationRule.required &&
+        !String(justifications[q.id] ?? '').trim()
+      ) {
+        missing.push(`Justificativa: ${q.title}`);
       }
     });
     if (!isPharmacistPassage && shift === 'Diurno' && !orders.length) {
@@ -2938,6 +3025,22 @@ function PassageWizard({
                           </select>
                         </Field>
                       )}
+                      {(() => {
+                        const rule = getQuestionJustificationRule(q, answers[q.id]);
+                        if (!rule?.enabled) return null;
+                        return (
+                          <Field label={`Justificativa${rule.required ? ' (obrigatória)' : ' (opcional)'}`}>
+                            <textarea
+                              rows={2}
+                              value={justifications[q.id] ?? ''}
+                              onChange={e =>
+                                setJustifications(v => ({ ...v, [q.id]: e.target.value }))
+                              }
+                              placeholder="Descreva o que foi identificado e em qual farmácia/setor..."
+                            />
+                          </Field>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
@@ -3463,7 +3566,9 @@ function makeSummary(r, sections, questions) {
   if (Array.isArray(r.questionSnapshot) && r.questionSnapshot.length > 0) {
     const snapLines = r.questionSnapshot
       .filter(item => item.answer !== undefined && String(item.answer).trim() !== '')
-      .map(item => `${item.title}: ${item.answer}`);
+      .map(item =>
+        `${item.title}: ${item.answer}${String(item.justification || '').trim() ? ` — Justificativa: ${item.justification.trim()}` : ''}`
+      );
     if (snapLines.length) {
       lines.push(
         '',
@@ -3479,7 +3584,9 @@ function makeSummary(r, sections, questions) {
       lines.push(
         '',
         isPharma ? 'PERGUNTAS DO FARMACÊUTICO' : 'INFORMAÇÕES COMPLEMENTARES',
-        ...answered.map(q => `${q.title}: ${r.answers[q.id]}`)
+        ...answered.map(q =>
+          `${q.title}: ${r.answers[q.id]}${String(r.justifications?.[q.id] || '').trim() ? ` — Justificativa: ${r.justifications[q.id].trim()}` : ''}`
+        )
       );
     }
   }
@@ -4311,11 +4418,19 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
   // Gestão independente de Perguntas para Farmacêuticos
   const [pqTitle, setPqTitle] = useState('');
   const [pqFormat, setPqFormat] = useState('boolean'); // 'boolean' ('Sim ou Não') | 'text' ('Texto livre')
+  const [pqJustificationSim, setPqJustificationSim] = useState(false);
+  const [pqJustificationSimRequired, setPqJustificationSimRequired] = useState(false);
+  const [pqJustificationNao, setPqJustificationNao] = useState(false);
+  const [pqJustificationNaoRequired, setPqJustificationNaoRequired] = useState(false);
   const [pqDay, setPqDay] = useState(false);
   const [pqNight, setPqNight] = useState(false);
   const [editingPqId, setEditingPqId] = useState(null);
   const [editPqTitle, setEditPqTitle] = useState('');
   const [editPqFormat, setEditPqFormat] = useState('boolean');
+  const [editPqJustificationSim, setEditPqJustificationSim] = useState(false);
+  const [editPqJustificationSimRequired, setEditPqJustificationSimRequired] = useState(false);
+  const [editPqJustificationNao, setEditPqJustificationNao] = useState(false);
+  const [editPqJustificationNaoRequired, setEditPqJustificationNaoRequired] = useState(false);
   const [editPqDay, setEditPqDay] = useState(false);
   const [editPqNight, setEditPqNight] = useState(false);
 
@@ -4478,6 +4593,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       responseType: isText ? 'text' : 'boolean',
       type: isText ? 'text' : 'choice',
       options: isText ? [] : ['Sim', 'Não'],
+      justificationByAnswer: {
+        sim: { enabled: !isText && pqJustificationSim, required: !isText && pqJustificationSim && pqJustificationSimRequired },
+        nao: { enabled: !isText && pqJustificationNao, required: !isText && pqJustificationNao && pqJustificationNaoRequired }
+      },
       requiredByShift: { diurno: pqDay, noturno: pqNight }
     });
     setQuestions([...normalizedAllQuestions, created], {
@@ -4486,6 +4605,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
     });
     setPqTitle('');
     setPqFormat('boolean');
+    setPqJustificationSim(false);
+    setPqJustificationSimRequired(false);
+    setPqJustificationNao(false);
+    setPqJustificationNaoRequired(false);
     setPqDay(false);
     setPqNight(false);
   };
@@ -4494,6 +4617,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
     setEditingPqId(q.id);
     setEditPqTitle(q.title);
     setEditPqFormat(q.responseType === 'text' || q.type === 'text' ? 'text' : 'boolean');
+    setEditPqJustificationSim(!!q.justificationByAnswer?.sim?.enabled);
+    setEditPqJustificationSimRequired(!!q.justificationByAnswer?.sim?.required);
+    setEditPqJustificationNao(!!q.justificationByAnswer?.nao?.enabled);
+    setEditPqJustificationNaoRequired(!!q.justificationByAnswer?.nao?.required);
     setEditPqDay(!!q.requiredByShift?.diurno);
     setEditPqNight(!!q.requiredByShift?.noturno);
   };
@@ -4513,6 +4640,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
         responseType: isText ? 'text' : 'boolean',
         type: isText ? 'text' : 'choice',
         options: isText ? [] : ['Sim', 'Não'],
+        justificationByAnswer: {
+          sim: { enabled: !isText && editPqJustificationSim, required: !isText && editPqJustificationSim && editPqJustificationSimRequired },
+          nao: { enabled: !isText && editPqJustificationNao, required: !isText && editPqJustificationNao && editPqJustificationNaoRequired }
+        },
         requiredByShift: { diurno: editPqDay, noturno: editPqNight }
       });
       return updatedItem;
@@ -4902,6 +5033,8 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                         Farmacêuticos · Formato: <b>{questionResponseFormatLabel(q)}</b>
                         {q.requiredByShift?.diurno ? ' · Obrigatória (Diurno)' : ''}
                         {q.requiredByShift?.noturno ? ' · Obrigatória (Noturno)' : ''}
+                        {q.justificationByAnswer?.sim?.enabled ? ` · Justificativa no Sim${q.justificationByAnswer.sim.required ? ' (obrigatória)' : ''}` : ''}
+                        {q.justificationByAnswer?.nao?.enabled ? ` · Justificativa no Não${q.justificationByAnswer.nao.required ? ' (obrigatória)' : ''}` : ''}
                       </small>
                     </div>
                     <div className="action-group">
@@ -4945,6 +5078,31 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                     <option value="text">Texto livre</option>
                   </select>
                 </Field>
+                {editPqFormat === 'boolean' && (
+                  <div className="alert-config">
+                    <b>Justificativa conforme a resposta</b>
+                    <label>
+                      <input type="checkbox" checked={editPqJustificationSim} onChange={e => setEditPqJustificationSim(e.target.checked)} />
+                      {' '}Exibir justificativa quando responder Sim
+                    </label>
+                    {editPqJustificationSim && (
+                      <label>
+                        <input type="checkbox" checked={editPqJustificationSimRequired} onChange={e => setEditPqJustificationSimRequired(e.target.checked)} />
+                        {' '}Tornar justificativa do Sim obrigatória
+                      </label>
+                    )}
+                    <label>
+                      <input type="checkbox" checked={editPqJustificationNao} onChange={e => setEditPqJustificationNao(e.target.checked)} />
+                      {' '}Exibir justificativa quando responder Não
+                    </label>
+                    {editPqJustificationNao && (
+                      <label>
+                        <input type="checkbox" checked={editPqJustificationNaoRequired} onChange={e => setEditPqJustificationNaoRequired(e.target.checked)} />
+                        {' '}Tornar justificativa do Não obrigatória
+                      </label>
+                    )}
+                  </div>
+                )}
                 <div className="check-row">
                   <label>
                     <input
@@ -4989,6 +5147,31 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                   <option value="text">Texto livre</option>
                 </select>
               </Field>
+              {pqFormat === 'boolean' && (
+                <div className="alert-config">
+                  <b>Justificativa conforme a resposta</b>
+                  <label>
+                    <input type="checkbox" checked={pqJustificationSim} onChange={e => setPqJustificationSim(e.target.checked)} />
+                    {' '}Exibir justificativa quando responder Sim
+                  </label>
+                  {pqJustificationSim && (
+                    <label>
+                      <input type="checkbox" checked={pqJustificationSimRequired} onChange={e => setPqJustificationSimRequired(e.target.checked)} />
+                      {' '}Tornar justificativa do Sim obrigatória
+                    </label>
+                  )}
+                  <label>
+                    <input type="checkbox" checked={pqJustificationNao} onChange={e => setPqJustificationNao(e.target.checked)} />
+                    {' '}Exibir justificativa quando responder Não
+                  </label>
+                  {pqJustificationNao && (
+                    <label>
+                      <input type="checkbox" checked={pqJustificationNaoRequired} onChange={e => setPqJustificationNaoRequired(e.target.checked)} />
+                      {' '}Tornar justificativa do Não obrigatória
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="check-row">
                 <label>
                   <input
