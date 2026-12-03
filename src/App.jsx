@@ -1263,6 +1263,7 @@ export default function App() {
             <>
               <div className="nav-label spaced">GESTÃO</div>
               <NavItem icon={<ClipboardList />} label="Auditoria Farmacêutica" active={page === 'auditoria-farmaceutica'} onClick={() => nav('auditoria-farmaceutica')} />
+              <NavItem icon={<ClipboardCheck />} label="Iniciar auditoria" active={page === 'iniciar-auditoria'} onClick={() => nav('iniciar-auditoria')} />
               <NavItem
                 icon={<ShieldCheck />}
                 label="Auditoria"
@@ -1491,6 +1492,7 @@ export default function App() {
             <UsersPage users={users} setUsers={persistUsers} current={current} />
           )}
           {page === 'auditoria-farmaceutica' && pharmacist && <AuditoriaFarmaceutica currentUser={current} />}
+          {page === 'iniciar-auditoria' && pharmacist && <AuditoriaFarmaceutica currentUser={current} mode="start" onBack={() => nav('auditoria-farmaceutica')} />}
           {page === 'audit' && pharmacist && (
             <Audit
               records={unitRecords}
@@ -1535,7 +1537,8 @@ function pageTitle(p, kind = 'standard') {
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
       audit: 'Auditoria',
-      'auditoria-farmaceutica': 'Auditoria Farmacêutica'
+      'auditoria-farmaceutica': 'Auditoria Farmacêutica',
+      'iniciar-auditoria': 'Iniciar auditoria'
     }[p] || 'Sistema'
   );
 }
