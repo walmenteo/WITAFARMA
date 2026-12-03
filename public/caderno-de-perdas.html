@@ -2303,7 +2303,7 @@
       }, []);
 
       const saveDataToCloud = async (newRecords, newMeds, newUsers, newAudits, newMotives) => {
-        if (!supabaseClient) return;
+        if (!supabaseClient) return false;
 
         const currentRecs = newRecords || records;
         const currentMeds = newMeds || medications;
@@ -2329,12 +2329,15 @@
             console.error('Erro ao salvar no Supabase:', error);
             setSyncStatus('Erro ao Salvar');
             showToast('Erro ao sincronizar com o Supabase!', 'error');
+            return false;
           } else {
             setSyncStatus('Sincronizado na Nuvem');
+            return true;
           }
         } catch(e) {
           console.error(e);
           setSyncStatus('Erro de Conexão');
+          return false;
         }
       };
 
@@ -2435,13 +2438,12 @@
         setActiveTab(hasFullLossPrivileges(currentUser) ? 'deferment' : 'records');
       };
 
-      const handleBatchApprove = (recordIds, numReq, farmId) => {
-        const updatedRecords = records.map(r => 
-          recordIds.includes(r.id) 
+      const handleBatchApprove = async (recordIds, numReq, farmId) => {
+        const updatedRecords = records.map(r =>
+          recordIds.includes(r.id)
             ? { ...r, status: 'BAIXADO', num_requisicao: numReq, farmaceutico_baixa_id: farmId }
             : r
         );
-        setRecords(updatedRecords);
         let updatedAudits = auditLogs;
         recordIds.forEach(id => {
           const recObj = records.find(x => x.id === id);
@@ -2465,8 +2467,13 @@
             endereco_ip: 'Estação Remota'
           }, ...updatedAudits];
         });
+        const saved = await saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        if (!saved) {
+          showToast('Não foi possível confirmar a baixa na nuvem. Os registros continuam pendentes; tente novamente.', 'error');
+          return;
+        }
+        setRecords(updatedRecords);
         setAuditLogs(updatedAudits);
-        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
         showToast(`Baixa de ${recordIds.length} item(ns) efetivada com a requisição Tasy ${numReq}!`);
       };
 
