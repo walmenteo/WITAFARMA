@@ -2408,14 +2408,19 @@
         showToast(`Medicamento '${updatedMed.nome_comercial}' atualizado!`);
       };
 
-      const handleRecordBatchComplete = (newRecords) => {
-        const updatedRecords = [...newRecords, ...records];
-        setRecords(updatedRecords);
+      const handleRecordBatchComplete = async (newRecords) => {
+        if (!Array.isArray(newRecords) || newRecords.length === 0) {
+          showToast('Nenhum registro de perda foi recebido.', 'error');
+          return false;
+        }
 
-        let updatedAudits = auditLogs;
+        const updatedRecords = [...newRecords, ...records];
+        let updatedAudits = [...auditLogs];
+
         newRecords.forEach(rec => {
           const med = medications.find(m => String(m.id) === String(rec.medicamento_id));
           const msg = `Lançamento de lote assinado por ${currentUser.nome_completo}: ${med?.nome_comercial || 'Med'} (Qtd: ${rec.quantidade})`;
+
           updatedAudits = [{
             id: `log-${Date.now()}-${rec.id}`,
             timestamp_operacao: new Date().toISOString(),
@@ -2432,10 +2437,32 @@
           }, ...updatedAudits];
         });
 
+        // A gravação remota precisa terminar antes de confirmar o lançamento.
+        const saved = await saveDataToCloud(
+          updatedRecords,
+          null,
+          null,
+          updatedAudits,
+          null
+        );
+
+        if (!saved) {
+          showToast(
+            'Não foi possível sincronizar as perdas com o Supabase. Verifique a conexão e tente novamente.',
+            'error'
+          );
+          return false;
+        }
+
+        // Só atualiza a interface depois da confirmação do Supabase.
+        setRecords(updatedRecords);
         setAuditLogs(updatedAudits);
-        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
-        showToast(`Lote com ${newRecords.length} item(ns) registrado com sucesso! Pendente de baixa no Tasy.`);
+
+        showToast(
+          `Lote com ${newRecords.length} item(ns) registrado e sincronizado! Pendente de baixa no Tasy.`
+        );
         setActiveTab(hasFullLossPrivileges(currentUser) ? 'deferment' : 'records');
+        return true;
       };
 
       const handleBatchApprove = async (recordIds, numReq, farmId) => {
