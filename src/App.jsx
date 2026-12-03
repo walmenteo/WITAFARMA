@@ -267,6 +267,12 @@ function normalizeQuestionItem(q) {
       ? q.options
       : ['Sim', 'Não'];
 
+  const rawJustification = q.justificationByAnswer || {};
+  const normalizeJustificationRule = rule => ({
+    enabled: Boolean(rule?.enabled),
+    required: Boolean(rule?.enabled && rule?.required)
+  });
+
   return {
     ...q,
     audience,
@@ -274,6 +280,10 @@ function normalizeQuestionItem(q) {
     responseType,
     type: responseType === 'text' ? 'text' : 'choice',
     options,
+    justificationByAnswer: {
+      sim: normalizeJustificationRule(rawJustification.sim),
+      nao: normalizeJustificationRule(rawJustification.nao)
+    },
     requiredByShift: {
       diurno: Boolean(q.requiredByShift?.diurno),
       noturno: Boolean(q.requiredByShift?.noturno)
@@ -296,6 +306,17 @@ function questionResponseFormatLabel(q) {
   const opts = Array.isArray(q?.options) ? q.options : [];
   if (opts.length === 2 && opts[0] === 'Sim' && opts[1] === 'Não') return 'Sim ou Não';
   return opts.length ? opts.join(' / ') : 'Sim ou Não';
+}
+
+function getQuestionJustificationRule(question, answer) {
+  const normalized = String(answer || '')
+    .normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (normalized === 'sim') return question?.justificationByAnswer?.sim || null;
+  if (normalized === 'nao') return question?.justificationByAnswer?.nao || null;
+  return null;
 }
 
 function normalizeLossUnit(item) {
@@ -2362,6 +2383,7 @@ function PassageWizard({
   const [editingOrderId, setEditingOrderId] = useState(null);
   const [values, setValues] = useState(initialData?.values || {});
   const [answers, setAnswers] = useState(initialData?.answers || {});
+  const [justifications, setJustifications] = useState(initialData?.justifications || {});
   const [comment, setComment] = useState('');
   const [editingCommentId, setEditingCommentId] = useState(null);
   const [comments, setComments] = useState(initialData?.comments || []);
@@ -2385,9 +2407,10 @@ function PassageWizard({
         audience: q.audience || (isPharmacistPassage ? 'pharmacist' : 'auxiliary'),
         responseType: q.responseType || (q.type === 'text' ? 'text' : 'boolean'),
         formatLabel: questionResponseFormatLabel(q),
-        answer: answers[q.id] ?? ''
+        answer: answers[q.id] ?? '',
+        justification: justifications[q.id] ?? ''
       })),
-    [activeQuestions, answers, isPharmacistPassage]
+    [activeQuestions, answers, justifications, isPharmacistPassage]
   );
 
   const buildPayload = useCallback(
@@ -2406,6 +2429,7 @@ function PassageWizard({
         orders,
         values,
         answers,
+        justifications,
         questionSnapshot,
         comments,
         status: 'draft',
@@ -2449,7 +2473,7 @@ function PassageWizard({
     }, 650);
 
     return () => clearTimeout(timer);
-  }, [shift, orders, values, answers, comments, buildPayload]);
+  }, [shift, orders, values, answers, justifications, comments, buildPayload]);
 
   const saveOrder = () => {
     if (!orderNumber.trim()) {
@@ -2518,6 +2542,14 @@ function PassageWizard({
     activeQuestions.forEach(q => {
       if (isQuestionRequired(q, shift) && String(answers[q.id] ?? '').trim() === '') {
         missing.push(q.title);
+      }
+      const justificationRule = getQuestionJustificationRule(q, answers[q.id]);
+      if (
+        justificationRule?.enabled &&
+        justificationRule.required &&
+        !String(justifications[q.id] ?? '').trim()
+      ) {
+        missing.push(`Justificativa: ${q.title}`);
       }
     });
     if (!isPharmacistPassage && shift === 'Diurno' && !orders.length) {
@@ -2938,6 +2970,22 @@ function PassageWizard({
                           </select>
                         </Field>
                       )}
+                      {(() => {
+                        const rule = getQuestionJustificationRule(q, answers[q.id]);
+                        if (!rule?.enabled) return null;
+                        return (
+                          <Field label={`Justificativa${rule.required ? ' (obrigatória)' : ' (opcional)'}`}>
+                            <textarea
+                              rows={2}
+                              value={justifications[q.id] ?? ''}
+                              onChange={e =>
+                                setJustifications(v => ({ ...v, [q.id]: e.target.value }))
+                              }
+                              placeholder="Descreva o que foi identificado e em qual farmácia/setor..."
+                            />
+                          </Field>
+                        );
+                      })()}
                     </div>
                   </div>
                 );
@@ -4311,11 +4359,19 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
   // Gestão independente de Perguntas para Farmacêuticos
   const [pqTitle, setPqTitle] = useState('');
   const [pqFormat, setPqFormat] = useState('boolean'); // 'boolean' ('Sim ou Não') | 'text' ('Texto livre')
+  const [pqJustificationSim, setPqJustificationSim] = useState(false);
+  const [pqJustificationSimRequired, setPqJustificationSimRequired] = useState(false);
+  const [pqJustificationNao, setPqJustificationNao] = useState(false);
+  const [pqJustificationNaoRequired, setPqJustificationNaoRequired] = useState(false);
   const [pqDay, setPqDay] = useState(false);
   const [pqNight, setPqNight] = useState(false);
   const [editingPqId, setEditingPqId] = useState(null);
   const [editPqTitle, setEditPqTitle] = useState('');
   const [editPqFormat, setEditPqFormat] = useState('boolean');
+  const [editPqJustificationSim, setEditPqJustificationSim] = useState(false);
+  const [editPqJustificationSimRequired, setEditPqJustificationSimRequired] = useState(false);
+  const [editPqJustificationNao, setEditPqJustificationNao] = useState(false);
+  const [editPqJustificationNaoRequired, setEditPqJustificationNaoRequired] = useState(false);
   const [editPqDay, setEditPqDay] = useState(false);
   const [editPqNight, setEditPqNight] = useState(false);
 
@@ -4478,6 +4534,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       responseType: isText ? 'text' : 'boolean',
       type: isText ? 'text' : 'choice',
       options: isText ? [] : ['Sim', 'Não'],
+      justificationByAnswer: {
+        sim: { enabled: !isText && pqJustificationSim, required: !isText && pqJustificationSim && pqJustificationSimRequired },
+        nao: { enabled: !isText && pqJustificationNao, required: !isText && pqJustificationNao && pqJustificationNaoRequired }
+      },
       requiredByShift: { diurno: pqDay, noturno: pqNight }
     });
     setQuestions([...normalizedAllQuestions, created], {
@@ -4486,6 +4546,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
     });
     setPqTitle('');
     setPqFormat('boolean');
+    setPqJustificationSim(false);
+    setPqJustificationSimRequired(false);
+    setPqJustificationNao(false);
+    setPqJustificationNaoRequired(false);
     setPqDay(false);
     setPqNight(false);
   };
@@ -4494,6 +4558,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
     setEditingPqId(q.id);
     setEditPqTitle(q.title);
     setEditPqFormat(q.responseType === 'text' || q.type === 'text' ? 'text' : 'boolean');
+    setEditPqJustificationSim(!!q.justificationByAnswer?.sim?.enabled);
+    setEditPqJustificationSimRequired(!!q.justificationByAnswer?.sim?.required);
+    setEditPqJustificationNao(!!q.justificationByAnswer?.nao?.enabled);
+    setEditPqJustificationNaoRequired(!!q.justificationByAnswer?.nao?.required);
     setEditPqDay(!!q.requiredByShift?.diurno);
     setEditPqNight(!!q.requiredByShift?.noturno);
   };
@@ -4513,6 +4581,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
         responseType: isText ? 'text' : 'boolean',
         type: isText ? 'text' : 'choice',
         options: isText ? [] : ['Sim', 'Não'],
+        justificationByAnswer: {
+          sim: { enabled: !isText && editPqJustificationSim, required: !isText && editPqJustificationSim && editPqJustificationSimRequired },
+          nao: { enabled: !isText && editPqJustificationNao, required: !isText && editPqJustificationNao && editPqJustificationNaoRequired }
+        },
         requiredByShift: { diurno: editPqDay, noturno: editPqNight }
       });
       return updatedItem;
@@ -4902,6 +4974,8 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                         Farmacêuticos · Formato: <b>{questionResponseFormatLabel(q)}</b>
                         {q.requiredByShift?.diurno ? ' · Obrigatória (Diurno)' : ''}
                         {q.requiredByShift?.noturno ? ' · Obrigatória (Noturno)' : ''}
+                        {q.justificationByAnswer?.sim?.enabled ? ` · Justificativa no Sim${q.justificationByAnswer.sim.required ? ' (obrigatória)' : ''}` : ''}
+                        {q.justificationByAnswer?.nao?.enabled ? ` · Justificativa no Não${q.justificationByAnswer.nao.required ? ' (obrigatória)' : ''}` : ''}
                       </small>
                     </div>
                     <div className="action-group">
@@ -4945,6 +5019,31 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                     <option value="text">Texto livre</option>
                   </select>
                 </Field>
+                {editPqFormat === 'boolean' && (
+                  <div className="alert-config">
+                    <b>Justificativa conforme a resposta</b>
+                    <label>
+                      <input type="checkbox" checked={editPqJustificationSim} onChange={e => setEditPqJustificationSim(e.target.checked)} />
+                      {' '}Exibir justificativa quando responder Sim
+                    </label>
+                    {editPqJustificationSim && (
+                      <label>
+                        <input type="checkbox" checked={editPqJustificationSimRequired} onChange={e => setEditPqJustificationSimRequired(e.target.checked)} />
+                        {' '}Tornar justificativa do Sim obrigatória
+                      </label>
+                    )}
+                    <label>
+                      <input type="checkbox" checked={editPqJustificationNao} onChange={e => setEditPqJustificationNao(e.target.checked)} />
+                      {' '}Exibir justificativa quando responder Não
+                    </label>
+                    {editPqJustificationNao && (
+                      <label>
+                        <input type="checkbox" checked={editPqJustificationNaoRequired} onChange={e => setEditPqJustificationNaoRequired(e.target.checked)} />
+                        {' '}Tornar justificativa do Não obrigatória
+                      </label>
+                    )}
+                  </div>
+                )}
                 <div className="check-row">
                   <label>
                     <input
@@ -4989,6 +5088,31 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                   <option value="text">Texto livre</option>
                 </select>
               </Field>
+              {pqFormat === 'boolean' && (
+                <div className="alert-config">
+                  <b>Justificativa conforme a resposta</b>
+                  <label>
+                    <input type="checkbox" checked={pqJustificationSim} onChange={e => setPqJustificationSim(e.target.checked)} />
+                    {' '}Exibir justificativa quando responder Sim
+                  </label>
+                  {pqJustificationSim && (
+                    <label>
+                      <input type="checkbox" checked={pqJustificationSimRequired} onChange={e => setPqJustificationSimRequired(e.target.checked)} />
+                      {' '}Tornar justificativa do Sim obrigatória
+                    </label>
+                  )}
+                  <label>
+                    <input type="checkbox" checked={pqJustificationNao} onChange={e => setPqJustificationNao(e.target.checked)} />
+                    {' '}Exibir justificativa quando responder Não
+                  </label>
+                  {pqJustificationNao && (
+                    <label>
+                      <input type="checkbox" checked={pqJustificationNaoRequired} onChange={e => setPqJustificationNaoRequired(e.target.checked)} />
+                      {' '}Tornar justificativa do Não obrigatória
+                    </label>
+                  )}
+                </div>
+              )}
               <div className="check-row">
                 <label>
                   <input
