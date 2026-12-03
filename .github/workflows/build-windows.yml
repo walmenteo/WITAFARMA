@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - review/correcoes-seguranca-sincronizacao
+      - feature/auditoria-farmaceutica
   workflow_dispatch:
 
 permissions:
