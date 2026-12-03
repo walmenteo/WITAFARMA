@@ -1,0 +1,32 @@
+name: Build WITAFARMA Windows
+on:
+  push:
+    branches:
+      - review/correcoes-seguranca-sincronizacao
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-portable:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependências
+        run: npm install
+      - name: Gerar executável portátil
+        run: npm run dist:win
+      - name: Publicar executável
+        uses: actions/upload-artifact@v4
+        with:
+          name: WITAFARMA-Windows-portatil
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 14
