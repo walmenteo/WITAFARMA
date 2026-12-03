@@ -235,3 +235,32 @@ begin
   alter publication supabase_realtime add table public.pharmacy_audit_records;
 exception when duplicate_object then null; when undefined_object then null;
 end $$;
+
+
+-- Permissoes explicitas para a API REST do Supabase.
+-- O RLS continua sendo a barreira de autorizacao; anon nao recebe acesso.
+revoke all on table
+  public.pharmacy_audit_modalities,
+  public.pharmacy_audit_assets,
+  public.pharmacy_audit_checklist_versions,
+  public.pharmacy_audit_checklist_items,
+  public.pharmacy_audit_records,
+  public.pharmacy_audit_history
+from anon;
+
+grant select, insert, update, delete on
+  public.pharmacy_audit_modalities,
+  public.pharmacy_audit_assets,
+  public.pharmacy_audit_checklist_versions,
+  public.pharmacy_audit_checklist_items
+to authenticated;
+
+grant select, insert on public.pharmacy_audit_records to authenticated;
+grant select on public.pharmacy_audit_history to authenticated;
+
+-- A trilha historica tambem fica disponivel no Realtime para atualizacao do painel.
+do $$
+begin
+  alter publication supabase_realtime add table public.pharmacy_audit_history;
+exception when duplicate_object then null; when undefined_object then null;
+end $$;
