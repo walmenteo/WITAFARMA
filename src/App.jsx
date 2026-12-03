@@ -35,6 +35,7 @@ import {
   HeartPulse,
   RotateCcw
 } from 'lucide-react';
+import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
   fetchCollection,
@@ -758,7 +759,7 @@ export default function App() {
       setMobile(false);
       return;
     }
-    if ((p === 'settings' || p === 'users' || p === 'audit') && !pharmacist) {
+    if ((p === 'settings' || p === 'users' || p === 'audit' || p === 'auditoria-farmaceutica') && !pharmacist) {
       setPage('dashboard');
       setSelected(null);
       setMobile(false);
@@ -1261,6 +1262,7 @@ export default function App() {
           {pharmacist && (
             <>
               <div className="nav-label spaced">GESTÃO</div>
+              <NavItem icon={<ClipboardList />} label="Auditoria Farmacêutica" active={page === 'auditoria-farmaceutica'} onClick={() => nav('auditoria-farmaceutica')} />
               <NavItem
                 icon={<ShieldCheck />}
                 label="Auditoria"
@@ -1488,6 +1490,7 @@ export default function App() {
           {page === 'users' && pharmacist && (
             <UsersPage users={users} setUsers={persistUsers} current={current} />
           )}
+          {page === 'auditoria-farmaceutica' && pharmacist && <AuditoriaFarmaceutica currentUser={current} />}
           {page === 'audit' && pharmacist && (
             <Audit
               records={unitRecords}
@@ -1531,7 +1534,8 @@ function pageTitle(p, kind = 'standard') {
       detail: 'Detalhes da passagem',
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
-      audit: 'Auditoria'
+      audit: 'Auditoria',
+      'auditoria-farmaceutica': 'Auditoria Farmacêutica'
     }[p] || 'Sistema'
   );
 }
