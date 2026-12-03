@@ -438,9 +438,8 @@ export default function App() {
   });
   const [dismissedAlerts, setDismissedAlerts] = useState(() => read('pp_alert_dismissals_v1', {}));
   const [auditEvents, setAuditEvents] = useState(() => read('pp_audit_v1', []));
-  const [pendingLossCounts, setPendingLossCounts] = useState(() =>
-    getPendingLossCountsByUnit(read(KEYS.lossState, null))
-  );
+  const [pendingLossCounts, setPendingLossCounts] = useState({ surgery: 0, central: 0, total: 0 });
+  const [lossCountsFresh, setLossCountsFresh] = useState(false);
   const [lossTabNotice, setLossTabNotice] = useState('');
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudLabel, setCloudLabel] = useState('Conectando Supabase...');
@@ -507,50 +506,46 @@ export default function App() {
     }
   }, []);
 
- const refreshPendingLossCount = useCallback(async () => {
-    const localData = read(KEYS.lossState, null);
-    let counts = getPendingLossCountsByUnit(localData);
-
-    if (lossBookSupabase) {
-      try {
-        const { data, error } = await lossBookSupabase
-          .from('app_state')
-          .select('payload, updated_at')
-          .eq('id', 1)
-          .single();
-
-        if (!error && data && data.payload && typeof data.payload === 'object') {
-          const remoteCounts = getPendingLossCountsByUnit(data.payload);
-          save(KEYS.lossState, data.payload);
-          counts = remoteCounts;
-        }
-      } catch {
-        // mantém contagem local em caso de falha de rede
-      }
+  const refreshPendingLossCount = useCallback(async () => {
+    if (!lossBookSupabase) {
+      setLossCountsFresh(false);
+      return null;
     }
 
-    setPendingLossCounts(counts);
-    return counts;
+    try {
+      const { data, error } = await lossBookSupabase
+        .from('app_state')
+        .select('payload, updated_at')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (error) throw error;
+
+      const payload =
+        data?.payload && typeof data.payload === 'object'
+          ? data.payload
+          : null;
+      const counts = getPendingLossCountsByUnit(payload);
+
+      if (payload) save(KEYS.lossState, payload);
+      setPendingLossCounts(counts);
+      setLossCountsFresh(true);
+      return counts;
+    } catch (error) {
+      // Não apresentar cache local antigo como se fosse a situação atual.
+      console.warn('Não foi possível atualizar o aviso de perdas:', error);
+      setLossCountsFresh(false);
+      return null;
+    }
   }, []);
 
   useEffect(() => {
     refreshPendingLossCount();
-    const onStorage = e => {
-      if (e.key === KEYS.lossState) {
-        setPendingLossCounts(getPendingLossCountsByUnit(read(KEYS.lossState, null)));
-      }
-    };
-    const onFocus = () => {
-      refreshPendingLossCount();
-    };
-    const interval = setInterval(() => {
-      refreshPendingLossCount();
-    }, 6000);
-    window.addEventListener('storage', onStorage);
+    const onFocus = () => refreshPendingLossCount();
+    const interval = setInterval(() => refreshPendingLossCount(), 6000);
     window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(interval);
-      window.removeEventListener('storage', onStorage);
       window.removeEventListener('focus', onFocus);
     };
   }, [refreshPendingLossCount]);
@@ -1349,6 +1344,7 @@ export default function App() {
               onCloseNotice={closeNotice}
               unreadThreads={unreadThreads}
               pendingLossCounts={pendingLossCounts}
+              pendingLossCountsFresh={lossCountsFresh}
               onOpenLossBook={openLossBookInOwnTab}
               onMessages={() => nav('messages')}
               onDismissAlert={dismissAlert}
@@ -2070,6 +2066,7 @@ function Dashboard({
   onOpen,
   unreadThreads = [],
   pendingLossCounts = { surgery: 0, central: 0, total: 0 },
+  pendingLossCountsFresh = false,
   onOpenLossBook,
   onMessages
 }) {
@@ -2163,7 +2160,24 @@ function Dashboard({
           </button>
         </section>
       )}
-      {pharmacist && pendingLossCounts.total > 0 && (
+      {pharmacist && !pendingLossCountsFresh && (
+        <section
+          className="incoming-message-banner"
+          role="status"
+          style={{ background: '#fff7ed', borderColor: '#fed7aa' }}
+        >
+          <div className="incoming-message-copy">
+            <span className="incoming-message-icon" style={{ background: '#ffedd5', color: '#9a3412' }}>
+              <CircleAlert size={19} />
+            </span>
+            <div>
+              <b>Caderno de Perdas · Situação não confirmada</b>
+              <span>Não foi possível atualizar a consulta ao Supabase. O aviso de pendências ficará indisponível até a próxima sincronização, para evitar exibir uma contagem antiga como atual.</span>
+            </div>
+          </div>
+        </section>
+      )}
+      {pharmacist && pendingLossCountsFresh && pendingLossCounts.total > 0 && (
         <section
           className="incoming-message-banner"
           role="status"
