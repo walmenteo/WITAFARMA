@@ -298,7 +298,7 @@ function questionResponseFormatLabel(q) {
   return opts.length ? opts.join(' / ') : 'Sim ou Não';
 }
 
-functfunction normalizeLossUnit(item) {
+function normalizeLossUnit(item) {
   const raw =
     item?.unidade_id ??
     item?.unit ??
