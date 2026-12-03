@@ -2504,21 +2504,75 @@
         showToast(`Baixa de ${recordIds.length} item(ns) efetivada com a requisição Tasy ${numReq}!`);
       };
 
-      const handleRejectRecord = (recId, farmId) => {
-        const updatedRecords = records.map(r => r.id === recId ? { ...r, status: 'REJEITADO', farmaceutico_baixa_id: farmId } : r);
+      const handleRejectRecord = async (recId, farmId) => {
+        const updatedRecords = records.map(r =>
+          r.id === recId
+            ? { ...r, status: 'REJEITADO', farmaceutico_baixa_id: farmId }
+            : r
+        );
+
+        const auditEntry = {
+          id: `log-${Date.now()}-${recId}`,
+          timestamp_operacao: new Date().toISOString(),
+          usuario_id: currentUser?.id || 'sistema',
+          nome_usuario: currentUser?.nome_completo || 'Sistema',
+          perfil_usuario: currentUser?.perfil || 'SISTEMA',
+          tipo_acao: 'EDICAO',
+          tabela_afetada: 'REGISTRO_PERDA',
+          registro_id: recId,
+          dados_anteriores: JSON.stringify({ status: 'PENDENTE_BAIXA' }),
+          dados_novos: JSON.stringify({ status: 'REJEITADO' }),
+          payload_detalhado: `Farmacêutico ${currentUser?.nome_completo || 'Sistema'} rejeitou o lançamento de perda ID: ${recId}`,
+          endereco_ip: 'Estação Remota'
+        };
+        const updatedAudits = [auditEntry, ...auditLogs];
+
+        const saved = await saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        if (!saved) {
+          showToast('Não foi possível sincronizar a rejeição com o Supabase. O registro permanece como estava.', 'error');
+          return false;
+        }
+
         setRecords(updatedRecords);
-        const updatedAudits = addAuditLog('EDICAO', 'REGISTRO_PERDA', recId, { status: 'PENDENTE_BAIXA' }, { status: 'REJEITADO' }, `Farmacêutico ${currentUser.nome_completo} rejeitou o lançamento de perda ID: ${recId}`);
-        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
-        showToast('Registro rejeitado!', 'warning');
+        setAuditLogs(updatedAudits);
+        showToast('Registro rejeitado e sincronizado!', 'warning');
+        return true;
       };
 
-      const handleDeleteRecord = (recId, recordObj) => {
+      const handleDeleteRecord = async (recId, recordObj) => {
+        if (!recordObj) {
+          showToast('Não foi possível localizar o registro para exclusão.', 'error');
+          return false;
+        }
+
         const updatedRecords = records.filter(r => r.id !== recId);
-        setRecords(updatedRecords);
         const med = medications.find(m => String(m.id) === String(recordObj.medicamento_id));
-        const updatedAudits = addAuditLog('EXCLUSAO', 'REGISTRO_PERDA', recId, recordObj, null, `Exclusão efetuada por ${currentUser.nome_completo}: Medicamento ${med?.nome_comercial || ''} (Qtd: ${recordObj.quantidade})`);
-        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
-        showToast('Lançamento excluído com registro em auditoria.', 'warning');
+        const auditEntry = {
+          id: `log-${Date.now()}-${recId}`,
+          timestamp_operacao: new Date().toISOString(),
+          usuario_id: currentUser?.id || 'sistema',
+          nome_usuario: currentUser?.nome_completo || 'Sistema',
+          perfil_usuario: currentUser?.perfil || 'SISTEMA',
+          tipo_acao: 'EXCLUSAO',
+          tabela_afetada: 'REGISTRO_PERDA',
+          registro_id: recId,
+          dados_anteriores: JSON.stringify(recordObj),
+          dados_novos: null,
+          payload_detalhado: `Exclusão efetuada por ${currentUser?.nome_completo || 'Sistema'}: Medicamento ${med?.nome_comercial || ''} (Qtd: ${recordObj.quantidade})`,
+          endereco_ip: 'Estação Remota'
+        };
+        const updatedAudits = [auditEntry, ...auditLogs];
+
+        const saved = await saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        if (!saved) {
+          showToast('Não foi possível sincronizar a exclusão com o Supabase. O registro permanece no sistema.', 'error');
+          return false;
+        }
+
+        setRecords(updatedRecords);
+        setAuditLogs(updatedAudits);
+        showToast('Lançamento excluído e auditoria sincronizados.', 'warning');
+        return true;
       };
 
       const handleAddUser = (newUser) => {
