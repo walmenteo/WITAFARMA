@@ -1382,6 +1382,7 @@ export default function App() {
               unreadThreads={unreadThreads}
               pendingLossCounts={pendingLossCounts}
               pendingLossCountsFresh={lossCountsFresh}
+              lossCountsChecked={lossCountsChecked}
               onOpenLossBook={openLossBookInOwnTab}
               onMessages={() => nav('messages')}
               onDismissAlert={dismissAlert}
@@ -2108,6 +2109,7 @@ function Dashboard({
   unreadThreads = [],
   pendingLossCounts = { surgery: 0, central: 0, total: 0 },
   pendingLossCountsFresh = false,
+  lossCountsChecked = false,
   onOpenLossBook,
   onMessages
 }) {
