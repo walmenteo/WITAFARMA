@@ -311,7 +311,7 @@ function questionResponseFormatLabel(q) {
 function getQuestionJustificationRule(question, answer) {
   const normalized = String(answer || '')
     .normalize('NFD')
-    .replace(/[\\u0300-\\u036f]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toLowerCase();
   if (normalized === 'sim') return question?.justificationByAnswer?.sim || null;
@@ -907,6 +907,7 @@ export default function App() {
                 responseType: questionResponseFormatLabel(previousQuestion || {}),
                 options: previousQuestion?.options || [],
                 requiredByShift: previousQuestion?.requiredByShift || {},
+                justificationByAnswer: previousQuestion?.justificationByAnswer || {},
                 category
               }
             : null,
@@ -917,6 +918,7 @@ export default function App() {
                 responseType: questionResponseFormatLabel(question || {}),
                 options: question?.options || [],
                 requiredByShift: question?.requiredByShift || {},
+                justificationByAnswer: question?.justificationByAnswer || {},
                 category
               }
             : null,
@@ -2450,6 +2452,7 @@ function PassageWizard({
       orders,
       values,
       answers,
+      justifications,
       buildQuestionSnapshot,
       comments,
       user.name,
@@ -3511,7 +3514,9 @@ function makeSummary(r, sections, questions) {
   if (Array.isArray(r.questionSnapshot) && r.questionSnapshot.length > 0) {
     const snapLines = r.questionSnapshot
       .filter(item => item.answer !== undefined && String(item.answer).trim() !== '')
-      .map(item => `${item.title}: ${item.answer}`);
+      .map(item =>
+        `${item.title}: ${item.answer}${String(item.justification || '').trim() ? ` — Justificativa: ${item.justification.trim()}` : ''}`
+      );
     if (snapLines.length) {
       lines.push(
         '',
@@ -3527,7 +3532,9 @@ function makeSummary(r, sections, questions) {
       lines.push(
         '',
         isPharma ? 'PERGUNTAS DO FARMACÊUTICO' : 'INFORMAÇÕES COMPLEMENTARES',
-        ...answered.map(q => `${q.title}: ${r.answers[q.id]}`)
+        ...answered.map(q =>
+          `${q.title}: ${r.answers[q.id]}${String(r.justifications?.[q.id] || '').trim() ? ` — Justificativa: ${r.justifications[q.id].trim()}` : ''}`
+        )
       );
     }
   }
