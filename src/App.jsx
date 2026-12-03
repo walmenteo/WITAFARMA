@@ -69,7 +69,14 @@ const LOSS_BOOK_KEY = 'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L';
 
 const lossBookSupabase = (() => {
   try {
-    return createClient(LOSS_BOOK_URL, LOSS_BOOK_KEY);
+    // Evita que uma resposta HTTP armazenada em cache seja reutilizada
+    // na consulta periódica do contador de perdas.
+    return createClient(LOSS_BOOK_URL, LOSS_BOOK_KEY, {
+      global: {
+        fetch: (input, init = {}) =>
+          fetch(input, { ...init, cache: 'no-store' })
+      }
+    });
   } catch {
     return null;
   }
@@ -450,6 +457,7 @@ export default function App() {
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
+  const lossRefreshRequestRef = useRef(0);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -507,8 +515,12 @@ export default function App() {
   }, []);
 
   const refreshPendingLossCount = useCallback(async () => {
+    const requestId = ++lossRefreshRequestRef.current;
+
     if (!lossBookSupabase) {
-      setLossCountsFresh(false);
+      if (requestId === lossRefreshRequestRef.current) {
+        setLossCountsFresh(false);
+      }
       return null;
     }
 
@@ -521,20 +533,38 @@ export default function App() {
 
       if (error) throw error;
 
+      // Uma consulta mais nova já foi iniciada: descarta esta resposta
+      // para impedir que dados antigos sobrescrevam o contador atualizado.
+      if (requestId !== lossRefreshRequestRef.current) return null;
+
       const payload =
         data?.payload && typeof data.payload === 'object'
           ? data.payload
           : null;
+
+      const hasRecordsArray =
+        Array.isArray(payload?.records) ||
+        Array.isArray(payload?.items) ||
+        Array.isArray(payload?.losses) ||
+        Array.isArray(payload);
+
+      // Ausência de registro ou payload inesperado não significa zero perdas.
+      if (!data || !payload || !hasRecordsArray) {
+        throw new Error('O Supabase não retornou a lista de perdas esperada.');
+      }
+
       const counts = getPendingLossCountsByUnit(payload);
 
-      if (payload) save(KEYS.lossState, payload);
+      save(KEYS.lossState, payload);
       setPendingLossCounts(counts);
       setLossCountsFresh(true);
       return counts;
     } catch (error) {
-      // Não apresentar cache local antigo como se fosse a situação atual.
-      console.warn('Não foi possível atualizar o aviso de perdas:', error);
-      setLossCountsFresh(false);
+      // Só a consulta mais recente pode alterar o estado de sincronização.
+      if (requestId === lossRefreshRequestRef.current) {
+        console.warn('Não foi possível atualizar o aviso de perdas:', error);
+        setLossCountsFresh(false);
+      }
       return null;
     }
   }, []);
