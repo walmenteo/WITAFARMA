@@ -1,0 +1,2731 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistema de Controle e Auditoria de Perdas Farmacêuticas</title>
+  
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- React & React DOM CDN -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  
+  <!-- Babel Compiler for inline JSX -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <!-- React Prop-Types CDN (Required by Recharts UMD build) -->
+  <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+
+  <!-- Recharts Library CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/recharts@2.12.7/umd/Recharts.min.js"></script>
+
+  <!-- SheetJS CDN (Excel import/export support) -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- Supabase JS Client -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #f1f5f9; }
+    ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo, useRef } = React;
+
+    // ==========================================
+    // CONFIGURAÇÃO DO SUPABASE (Nuvem Compartilhada)
+    // ==========================================
+    const SUPABASE_URL = 'https://rljupoyigwqdwtjbqusu.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L';
+    
+    let supabaseClient = null;
+    try {
+      if (window.supabase) {
+        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+      }
+    } catch(e) {
+      console.warn('Erro ao inicializar Supabase.');
+    }
+
+    // ==========================================
+    // PONTE COM PASSAGEM DE PLANTÃO (SESSÃO & USUÁRIOS)
+    // ==========================================
+    const SHARED_SESSION_KEY = 'pp_shared_session_v1';
+    const PP_USERS_KEY = 'pp_users_v2';
+    const PP_SESSION_KEY = 'pp_session_v2';
+    const LOSS_INTENT_KEY = 'pp_loss_book_intent_v1';
+
+    const readStorageJson = (key, fallback = null) => {
+      try {
+        const raw = localStorage.getItem(key);
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    };
+
+    const mapRoleToLossProfile = (role) => {
+      const r = String(role || '').trim().toLowerCase();
+      if (r === 'admin' || r === 'administrador') {
+        return 'ADMIN';
+      }
+      if (r === 'pharmacist' || r === 'farmaceutico' || r === 'farmacêutico') {
+        return 'FARMACEUTICO';
+      }
+      return 'AUXILIAR';
+    };
+
+    const normalizeLossProfile = (u) => {
+      if (!u) return 'AUXILIAR';
+      if (String(u.username || '').trim().toLowerCase() === 'admin') return 'ADMIN';
+      const mapped = mapRoleToLossProfile(u.perfil || u.role);
+      return mapped;
+    };
+
+    const hasFullLossPrivileges = (user) => {
+      if (!user) return false;
+      const p = normalizeLossProfile(user);
+      return p === 'FARMACEUTICO' || p === 'ADMIN';
+    };
+
+    const mapPassageUnitToLossUnitId = (rawUnit) => {
+      const u = String(rawUnit || '').toLowerCase();
+      if (u === 'u1' || u === 'u2') return u;
+      if (u === 'central' || u.includes('central')) return 'u1';
+      if (u === 'surgery' || u.includes('cirurg') || u.includes('cco')) return 'u2';
+      return 'u1';
+    };
+
+    const normalizePpUserToLossUser = (u) => {
+      if (!u) return null;
+      const uname = String(u.username || u.id).toLowerCase();
+      const rawRole = uname === 'admin' ? 'admin' : (u.role || u.perfil);
+      return {
+        id: String(u.id),
+        username: uname,
+        nome_completo: u.name || u.nome_completo || u.username || 'Usuário',
+        perfil: mapRoleToLossProfile(rawRole),
+        crf: u.crf || '',
+        senha_hash: u.password || u.senha_hash || '',
+        requerer_troca_senha: Boolean(u.mustChangePassword || u.requerer_troca_senha),
+        active: u.active !== false
+      };
+    };
+
+    const getBridgeUsers = () => {
+      const ppUsers = readStorageJson(PP_USERS_KEY, []);
+      if (!Array.isArray(ppUsers) || ppUsers.length === 0) return [];
+      return ppUsers
+        .filter(u => u && u.active !== false)
+        .map(normalizePpUserToLossUser)
+        .filter(Boolean);
+    };
+
+    const resolveSharedSessionUser = (availableUsers = []) => {
+      const shared = readStorageJson(SHARED_SESSION_KEY, null);
+      let urlUid = '';
+      try {
+        const params = new URLSearchParams(window.location.search);
+        urlUid = params.get('uid') || '';
+      } catch {
+        urlUid = '';
+      }
+
+      const targetId = String(shared?.userId || urlUid || '').trim();
+      const targetUsername = String(shared?.username || '').trim().toLowerCase();
+
+      if (targetId) {
+        const matched = availableUsers.find(u => String(u.id) === targetId);
+        if (matched) return matched;
+      }
+      if (targetUsername) {
+        const matched = availableUsers.find(u => String(u.username).toLowerCase() === targetUsername);
+        if (matched) return matched;
+      }
+      if (shared && (shared.userId || shared.username || shared.name)) {
+        return {
+          id: String(shared.userId || shared.username || 'pp-shared'),
+          username: String(shared.username || shared.userId || 'usuario').toLowerCase(),
+          nome_completo: shared.name || shared.username || 'Usuário Autenticado',
+          perfil: mapRoleToLossProfile(shared.role),
+          crf: '',
+          senha_hash: '',
+          requerer_troca_senha: false,
+          active: true
+        };
+      }
+      return null;
+    };
+
+    const resolveLossLaunchIntent = () => {
+      let urlUnit = '';
+      let urlTab = '';
+      try {
+        const params = new URLSearchParams(window.location.search);
+        urlUnit = params.get('unidade') || '';
+        urlTab = params.get('aba') || '';
+      } catch {
+        urlUnit = '';
+        urlTab = '';
+      }
+
+      const savedIntent = readStorageJson(LOSS_INTENT_KEY, null);
+      const unitParam = urlUnit || savedIntent?.unit || '';
+      const tabParam = urlTab || savedIntent?.tab || '';
+
+      return {
+        unitId: unitParam ? mapPassageUnitToLossUnitId(unitParam) : null,
+        tab: tabParam === 'baixa' || tabParam === 'deferment' ? 'deferment' : null
+      };
+    };
+
+    // ==========================================
+    // SEED DATA & CONSTANTS
+    // ==========================================
+    const UNITS_SEED = [
+      { id: 'u1', nome: 'Farmácia Central' },
+      { id: 'u2', nome: 'Farmácia CCO (Centro Cirúrgico)' }
+    ];
+
+    const INITIAL_MOTIVES = [
+      { id: 'mot-1', titulo: 'Vencimento de Validade', categoria_risco: 'ALTO', descricao: 'Medicamento atingiu a data limite de expiração' },
+      { id: 'mot-2', titulo: 'Avaria / Quebra de Frasco', categoria_risco: 'MEDIO', descricao: 'Quebra acidental de ampolas ou frascos em manipulação' },
+      { id: 'mot-3', titulo: 'Contaminação / Perda de Esterilidade', categoria_risco: 'CRITICO', descricao: 'Violação da embalagem primária ou contaminação microbiológica' },
+      { id: 'mot-4', titulo: 'Desvio de Temperatura (Cadeia de Frio)', categoria_risco: 'CRITICO', descricao: 'Falha em geladeira/câmara fria ou transporte térmico' },
+      { id: 'mot-5', titulo: 'Sobra de Infusão / Sobra de Dose', categoria_risco: 'BAIXO', descricao: 'Sobra resultante de fracionamento de dose individualizada' },
+      { id: 'mot-6', titulo: 'Recolhimento Sanitário (Recall)', categoria_risco: 'ALTO', descricao: 'Interdição cautelar ou recolhimento por ordem da ANVISA' }
+    ];
+
+    const MEDICATIONS_SEED = [
+      { id: 'm1', codigo: 'MED-001', nome_comercial: 'Novalgina 500mg/ml', principio_ativo: 'Dipirona Sódica', apresentacao: 'Ampola 2ml', categoria: 'Geral', ativo: true, preco_unitario: 2.50 },
+      { id: 'm2', codigo: 'MED-002', nome_comercial: 'Ampicilina 1g', principio_ativo: 'Ampicilina Sódica', apresentacao: 'Frasco-Ampola', categoria: 'Antimicrobiano', ativo: true, preco_unitario: 14.80 },
+      { id: 'm3', codigo: 'MED-003', nome_comercial: 'Fentest 0.05mg/ml', principio_ativo: 'Citrato de Fentanila', apresentacao: 'Ampola 10ml', categoria: 'Controlado Portaria 344', ativo: true, preco_unitario: 18.20 },
+      { id: 'm4', codigo: 'MED-004', nome_comercial: 'Biohulin NPH 100UI', principio_ativo: 'Insulina NPH Humana', apresentacao: 'Frasco 10ml', categoria: 'Cadeia de Frio (Geladeira)', ativo: true, preco_unitario: 45.00 },
+      { id: 'm5', codigo: 'MED-005', nome_comercial: 'Meropenem 1g', principio_ativo: 'Meropenem Tri-hidratado', apresentacao: 'Frasco-Ampola', categoria: 'Antimicrobiano', ativo: true, preco_unitario: 89.90 },
+      { id: 'm6', codigo: 'MED-006', nome_comercial: 'Tramadon 50mg/ml', principio_ativo: 'Cloridrato de Tramadol', apresentacao: 'Ampola 2ml', categoria: 'Controlado Portaria 344', ativo: true, preco_unitario: 6.40 },
+      { id: 'm7', codigo: 'MED-007', nome_comercial: 'Dimorf 10mg/ml', principio_ativo: 'Sulfato de Morfina', apresentacao: 'Ampola 1ml', categoria: 'Controlado Portaria 344', ativo: true, preco_unitario: 11.30 },
+      { id: 'm8', codigo: 'MED-008', nome_comercial: 'Vancocina 500mg', principio_ativo: 'Cloridrato de Vancomicina', apresentacao: 'Frasco-Ampola', categoria: 'Antimicrobiano', ativo: true, preco_unitario: 34.50 },
+      { id: 'm9', codigo: 'MED-009', nome_comercial: 'Clexane 40mg', principio_ativo: 'Enoxaparina Sódica', apresentacao: 'Seringa Preenchida', categoria: 'Geral', ativo: true, preco_unitario: 52.00 },
+      { id: 'm10', codigo: 'MED-010', nome_comercial: 'Rocefin 1g', principio_ativo: 'Ceftriaxona Sódica', apresentacao: 'Frasco-Ampola', categoria: 'Antimicrobiano', ativo: true, preco_unitario: 22.00 }
+    ];
+
+    const INITIAL_USERS = [
+      { id: 'usr-admin-root', username: 'admin', nome_completo: 'Administrador Geral', perfil: 'ADMIN', crf: 'CRF-ADM 001', senha_hash: 'admin123', requerer_troca_senha: false }
+    ];
+
+    const INITIAL_RECORDS = [];
+
+    const PIE_COLORS = ['#2563eb', '#7c3aed']; 
+    const MOTIVE_COLORS = ['#2563eb', '#7c3aed', '#db2777', '#ea580c', '#16a34a', '#0284c7'];
+
+    const Icon = ({ name, className = "w-4 h-4" }) => {
+      useEffect(() => {
+        if (window.lucide) window.lucide.createIcons();
+      }, [name]);
+      return <i data-lucide={name} className={className}></i>;
+    };
+
+    function DashboardModule({ records = [], medications = [], units = [], onRefreshData }) {
+      const [selectedUnit, setSelectedUnit] = useState('ALL');
+      const [isRefreshing, setIsRefreshing] = useState(false);
+      const [isRankOpen, setIsRankOpen] = useState(false);
+
+      const safeRecords = Array.isArray(records) ? records : [];
+      const safeMeds = Array.isArray(medications) ? medications : [];
+      const safeUnits = Array.isArray(units) ? units : [];
+
+      const filteredRecords = useMemo(() => {
+        if (selectedUnit === 'ALL') return safeRecords;
+        return safeRecords.filter(r => String(r.unidade_id) === String(selectedUnit));
+      }, [safeRecords, selectedUnit]);
+
+      const metrics = useMemo(() => {
+        let totalItems = 0;
+        let pendingCount = 0;
+        let approvedCount = 0;
+
+        filteredRecords.forEach(rec => {
+          const qty = Number(rec.quantidade) || 0;
+          totalItems += qty;
+          if (rec.status === 'PENDENTE_BAIXA') pendingCount++;
+          if (rec.status === 'BAIXADO') approvedCount++;
+        });
+
+        let topUnitName = 'N/A';
+        let maxQty = -1;
+        safeUnits.forEach(u => {
+          const uRecs = safeRecords.filter(r => String(r.unidade_id) === String(u.id));
+          const q = uRecs.reduce((s, r) => s + (Number(r.quantidade) || 0), 0);
+          if (q > maxQty && q > 0) {
+            maxQty = q;
+            topUnitName = u.nome;
+          }
+        });
+
+        return { totalItems, pendingCount, approvedCount, topUnitName };
+      }, [filteredRecords, safeRecords, safeUnits]);
+
+      const motiveChartData = useMemo(() => {
+        const counts = {};
+        filteredRecords.forEach(r => {
+          const mot = r.motivo || 'Outros';
+          counts[mot] = (counts[mot] || 0) + (Number(r.quantidade) || 0);
+        });
+        return Object.keys(counts).map(key => ({ name: key, value: counts[key] })).filter(item => item.value > 0);
+      }, [filteredRecords]);
+
+      const unitPieData = useMemo(() => {
+        return safeUnits.map(u => {
+          const uRecs = safeRecords.filter(r => String(r.unidade_id) === String(u.id));
+          const qty = uRecs.reduce((sum, r) => sum + (Number(r.quantidade) || 0), 0);
+          return { name: u.nome, value: qty };
+        }).filter(item => item.value > 0);
+      }, [safeRecords, safeUnits]);
+
+      const medicationRanking = useMemo(() => {
+        const medMap = {};
+        filteredRecords.forEach(r => {
+          const medId = String(r.medicamento_id);
+          const qty = Number(r.quantidade) || 0;
+          const mot = r.motivo || 'N/A';
+
+          if (!medMap[medId]) {
+            medMap[medId] = { totalQty: 0, motives: {} };
+          }
+          medMap[medId].totalQty += qty;
+          medMap[medId].motives[mot] = (medMap[medId].motives[mot] || 0) + qty;
+        });
+
+        const list = Object.keys(medMap).map(medId => {
+          const med = safeMeds.find(m => String(m.id) === medId);
+          const totalQty = medMap[medId].totalQty;
+          
+          let mainMotive = 'N/A';
+          let maxMotQty = -1;
+          Object.entries(medMap[medId].motives).forEach(([mot, q]) => {
+            if (q > maxMotQty) {
+              maxMotQty = q;
+              mainMotive = mot;
+            }
+          });
+
+          return {
+            id: medId,
+            codigo: med?.codigo || 'MED',
+            nome: med?.nome_comercial || 'Medicamento / Material Desconhecido',
+            apresentacao: med?.apresentacao || '-',
+            totalQty,
+            mainMotive
+          };
+        });
+
+        return list.sort((a, b) => b.totalQty - a.totalQty);
+      }, [filteredRecords, safeMeds]);
+
+      const handleManualRefresh = async () => {
+        setIsRefreshing(true);
+        if (onRefreshData) await onRefreshData();
+        setTimeout(() => setIsRefreshing(false), 500);
+      };
+
+      return (
+        <div className="space-y-6">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="activity" className="text-blue-600 w-5 h-5" />
+                Painel Geral de Gestão à Vista (Dashboard Nuvem)
+              </h2>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                onClick={handleManualRefresh}
+                disabled={isRefreshing}
+                className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-md shadow-blue-600/20"
+                title="Sincronizar e Recarregar Dados Agora"
+              >
+                <Icon name="refresh-cw" className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+                <span>{isRefreshing ? 'Atualizando...' : 'Atualizar Dashboard'}</span>
+              </button>
+
+              <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <button
+                  onClick={() => setSelectedUnit('ALL')}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                    selectedUnit === 'ALL' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Todas as Unidades
+                </button>
+                {safeUnits.map(u => (
+                  <button
+                    key={u.id}
+                    onClick={() => setSelectedUnit(u.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                      selectedUnit === u.id ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {u.nome}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Total de Unidades Perdidas</span>
+                <div className="p-2 rounded-xl bg-blue-50 text-blue-600"><Icon name="package" className="w-5 h-5" /></div>
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-2">{metrics.totalItems} un.</div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Maior Índice de Perdas</span>
+                <div className="p-2 rounded-xl bg-rose-50 text-rose-600"><Icon name="trending-up" className="w-5 h-5" /></div>
+              </div>
+              <div className="text-lg font-black text-slate-900 mt-2 truncate">{metrics.topUnitName}</div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Pendente de Baixa Tasy</span>
+                <div className="p-2 rounded-xl bg-amber-50 text-amber-600"><Icon name="shield-alert" className="w-5 h-5" /></div>
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-2">{metrics.pendingCount}</div>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Baixas Efetivadas</span>
+                <div className="p-2 rounded-xl bg-purple-50 text-purple-600"><Icon name="check-circle-2" className="w-5 h-5" /></div>
+              </div>
+              <div className="text-2xl font-black text-slate-900 mt-2">{metrics.approvedCount}</div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <div className="flex items-center justify-between mb-4">
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Icon name="pie-chart" className="text-blue-600 w-4 h-4" />
+                  Comparativo de Perdas Por Farmácia
+                </h3>
+              </div>
+              <div className="w-full h-72 relative">
+                {window.Recharts && window.Recharts.PieChart && unitPieData.length > 0 ? (
+                  <window.Recharts.ResponsiveContainer width="100%" height="100%">
+                    <window.Recharts.PieChart>
+                      <window.Recharts.Pie
+                        data={unitPieData}
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={80}
+                        dataKey="value"
+                        label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
+                      >
+                        {unitPieData.map((entry, index) => (
+                          <window.Recharts.Cell key={`cell-unit-${index}`} fill={PIE_COLORS[index % PIE_COLORS.length]} />
+                        ))}
+                      </window.Recharts.Pie>
+                      <window.Recharts.Tooltip />
+                      <window.Recharts.Legend />
+                    </window.Recharts.PieChart>
+                  </window.Recharts.ResponsiveContainer>
+                ) : (
+                  <div className="flex flex-col justify-center items-center h-full space-y-2 px-4 text-center">
+                    <div className="text-xs text-slate-400 mb-2">Sem perdas registradas para compor o gráfico ou aguardando carregamento...</div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 className="text-sm font-bold text-slate-900 mb-4 flex items-center gap-2">
+                <Icon name="pie-chart" className="text-purple-600 w-4 h-4" />
+                Distribuição Por Motivo de Perda
+              </h3>
+              <div className="w-full h-72 relative">
+                {window.Recharts && window.Recharts.PieChart && motiveChartData.length > 0 ? (
+                  <window.Recharts.ResponsiveContainer width="100%" height="100%">
+                    <window.Recharts.PieChart>
+                      <window.Recharts.Pie
+                        data={motiveChartData}
+                        cx="50%"
+                        cy="50%"
+                        outerRadius={80}
+                        dataKey="value"
+                        label={({ name, percent }) => `${name} (${(percent * 100).toFixed(0)}%)`}
+                      >
+                        {motiveChartData.map((entry, index) => (
+                          <window.Recharts.Cell key={`cell-${index}`} fill={MOTIVE_COLORS[index % MOTIVE_COLORS.length]} />
+                        ))}
+                      </window.Recharts.Pie>
+                      <window.Recharts.Tooltip />
+                      <window.Recharts.Legend />
+                    </window.Recharts.PieChart>
+                  </window.Recharts.ResponsiveContainer>
+                ) : (
+                  <div className="flex flex-col justify-center items-center h-full space-y-2 px-4 text-center">
+                    <div className="text-xs text-slate-400 mb-2">Sem perdas registradas para compor o gráfico</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <button
+              onClick={() => setIsRankOpen(!isRankOpen)}
+              className="w-full p-5 text-left flex items-center justify-between hover:bg-slate-50/80 transition"
+            >
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="award" className="text-amber-500 w-4 h-4" />
+                Ranking de Medicamentos e Materiais com Maior Volume de Perda
+              </h3>
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+                <span>{isRankOpen ? 'Recolher Rank' : 'Ver Rank'}</span>
+                <Icon name={isRankOpen ? "chevron-up" : "chevron-down"} className="w-4 h-4 text-slate-400" />
+              </div>
+            </button>
+
+            {isRankOpen && (
+              <div className="p-5 pt-0 border-t border-slate-100">
+                <div className="overflow-x-auto mt-4">
+                  <table className="w-full text-left text-xs text-slate-600">
+                    <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+                      <tr>
+                        <th className="px-4 py-2.5">Posição</th>
+                        <th className="px-4 py-2.5">Código</th>
+                        <th className="px-4 py-2.5">Medicamento / Material</th>
+                        <th className="px-4 py-2.5 text-center">Qtd Total Perdida</th>
+                        <th className="px-4 py-2.5">Motivo Predominante</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {medicationRanking.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="px-4 py-6 text-center text-slate-400">
+                            Nenhum medicamento registrado com perdas no momento.
+                          </td>
+                        </tr>
+                      ) : (
+                        medicationRanking.map((item, index) => (
+                          <tr key={item.id} className="hover:bg-slate-50 transition">
+                            <td className="px-4 py-3 font-bold text-slate-800">
+                              <span className={`inline-flex items-center justify-center w-6 h-6 rounded-full text-[11px] font-extrabold ${
+                                index === 0 ? 'bg-amber-100 text-amber-800 border border-amber-300' :
+                                index === 1 ? 'bg-slate-200 text-slate-700' :
+                                index === 2 ? 'bg-amber-700/10 text-amber-900' : 'bg-slate-100 text-slate-600'
+                              }`}>
+                                #{index + 1}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3 font-mono text-[11px] font-bold text-slate-700">{item.codigo}</td>
+                            <td className="px-4 py-3">
+                              <div className="font-bold text-slate-900">{item.nome}</div>
+                              <div className="text-[10px] text-slate-400">{item.apresentacao}</div>
+                            </td>
+                            <td className="px-4 py-3 text-center font-black text-slate-900 text-sm">
+                              {item.totalQty} un.
+                            </td>
+                            <td className="px-4 py-3">
+                              <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[11px] border border-rose-200 inline-block">
+                                {item.mainMotive}
+                              </span>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    function LossRegistrationWizard({ medications = [], units = [], motives = [], currentUser, onComplete, showToast }) {
+      const [step, setStep] = useState(1);
+      const [unidadeId, setUnidadeId] = useState(units[0]?.id || '');
+      const [selectedItems, setSelectedItems] = useState([]);
+      const [medSearchTerm, setMedSearchTerm] = useState('');
+      const [dataPerda, setDataPerda] = useState(new Date().toISOString().split('T')[0]);
+      const [colabSenha, setColabSenha] = useState('');
+
+      const filteredMedsForLoss = useMemo(() => {
+        if (!medSearchTerm.trim()) return medications.slice(0, 30);
+        const term = medSearchTerm.toLowerCase();
+        return medications.filter(m => 
+          (m.nome_comercial && m.nome_comercial.toLowerCase().includes(term)) ||
+          (m.principio_ativo && m.principio_ativo.toLowerCase().includes(term)) ||
+          (m.codigo && String(m.codigo).toLowerCase().includes(term))
+        ).slice(0, 30);
+      }, [medications, medSearchTerm]);
+
+      const addMedicationToBatch = (medId) => {
+        if (!medId) return;
+        const targetId = String(medId);
+        const defaultMot = (motives && motives.length > 0 && motives[0]?.titulo) ? motives[0].titulo : 'Vencimento de Validade';
+        
+        setSelectedItems(prev => {
+          const safePrev = Array.isArray(prev) ? prev : [];
+          return [
+            {
+              instanceId: `item-${Date.now()}-${Math.random().toString(36).substring(2, 5)}`,
+              medId: targetId,
+              motivo: defaultMot,
+              quantidade: 1,
+              lote: 'N/A',
+              validade: 'N/A'
+            },
+            ...safePrev
+          ];
+        });
+      };
+
+      const removeMedicationFromBatch = (instanceId) => {
+        setSelectedItems(prev => prev.filter(item => item.instanceId !== instanceId));
+      };
+
+      const updateItemField = (instanceId, field, value) => {
+        setSelectedItems(prev => prev.map(item => item.instanceId === instanceId ? { ...item, [field]: value } : item));
+      };
+
+      const handleFinishBatch = (e) => {
+        e.preventDefault();
+        if (!currentUser) {
+          showToast('Usuário não autenticado.', 'error');
+          return;
+        }
+
+        if (currentUser.senha_hash && colabSenha && currentUser.senha_hash !== colabSenha) {
+          showToast('Assinatura digital inválida! Senha incorreta.', 'error');
+          return;
+        }
+
+        if (selectedItems.length === 0) {
+          showToast('Nenhum medicamento selecionado.', 'warning');
+          return;
+        }
+
+        const newRecords = selectedItems.map((item, idx) => ({
+          id: `rec-${Date.now()}-${idx}`,
+          data_perda: dataPerda,
+          unidade_id: unidadeId,
+          medicamento_id: item.medId,
+          motivo: item.motivo,
+          quantidade: parseInt(item.quantidade, 10) || 1,
+          lote: item.lote ? String(item.lote).trim().toUpperCase() : 'N/A',
+          validade: item.validade || 'N/A',
+          num_requisicao: '',
+          colaborador_registro_id: currentUser.id,
+          farmaceutico_baixa_id: null,
+          status: 'PENDENTE_BAIXA',
+          data_criacao: new Date().toISOString()
+        }));
+
+        onComplete(newRecords);
+      };
+
+      return (
+        <div className="max-w-3xl mx-auto bg-white rounded-2xl border border-slate-200 shadow-lg overflow-hidden">
+          <div className="bg-slate-900 text-white p-6">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold flex items-center gap-2">
+                <Icon name="plus-circle" className="text-blue-400 w-5 h-5" />
+                Registro de Perda Farmacêutica (Lote Multi-Item)
+              </h2>
+              <span className="text-xs px-2.5 py-1 rounded-full bg-blue-500/20 text-blue-300 font-semibold border border-blue-400/30">
+                Etapa {step} de 6
+              </span>
+            </div>
+            <div className="w-full bg-slate-800 h-1.5 rounded-full mt-4 overflow-hidden">
+              <div className="bg-blue-500 h-full transition-all duration-300" style={{ width: `${(step / 6) * 100}%` }}></div>
+            </div>
+          </div>
+
+          <div className="p-6">
+            {step === 1 && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Etapa 1: Selecione a Unidade da Perda</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {units.map(u => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => setUnidadeId(u.id)}
+                      className={`p-5 rounded-2xl border-2 text-left transition flex items-center gap-3 ${
+                        unidadeId === u.id ? 'border-blue-600 bg-blue-50/60 shadow-sm' : 'border-slate-200 hover:border-slate-300'
+                      }`}
+                    >
+                      <Icon name="building-2" className={`w-6 h-6 ${unidadeId === u.id ? 'text-blue-600' : 'text-slate-400'}`} />
+                      <div>
+                        <div className="font-bold text-sm text-slate-900">{u.nome}</div>
+                        <div className="text-xs text-slate-500 mt-0.5">Farmácia Hospitalar</div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="pt-4 flex justify-end">
+                  <button onClick={() => setStep(2)} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                    <span>Próximo Passo</span>
+                    <Icon name="arrow-right" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 2 && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Etapa 2: Seleção de Medicamentos do Lote</h3>
+                  <span className="text-xs font-bold px-3 py-1 bg-blue-100 text-blue-800 rounded-full">
+                    {selectedItems.length} item(ns) adicionado(s)
+                  </span>
+                </div>
+
+                {selectedItems.length > 0 && (
+                  <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 space-y-2">
+                    <div className="text-xs font-bold text-blue-900 uppercase tracking-wider flex items-center gap-1.5">
+                      <Icon name="shopping-bag" className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Itens Selecionados no Lote ({selectedItems.length})</span>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+                      {selectedItems.map((item, idx) => {
+                        const m = medications.find(med => String(med.id) === String(item.medId));
+                        return (
+                          <div key={item.instanceId} className="flex items-center justify-between bg-white p-2 rounded-lg border border-blue-100 text-xs shadow-sm">
+                            <span className="font-bold text-slate-800">
+                              {idx + 1}. [{m?.codigo}] {m?.nome_comercial} <span className="font-normal text-slate-500">({m?.apresentacao})</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => removeMedicationFromBatch(item.instanceId)}
+                              className="text-rose-600 hover:text-rose-800 font-semibold px-2 py-0.5 rounded hover:bg-rose-50 text-[11px] flex items-center gap-1 transition"
+                            >
+                              <Icon name="trash-2" className="w-3.5 h-3.5" />
+                              <span>Remover</span>
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Buscar por Nome Comercial, Princípio Ativo ou Código</label>
+                    <div className="relative">
+                      <Icon name="search" className="text-slate-400 absolute left-3 top-3" />
+                      <input
+                        type="text"
+                        placeholder="Digite para filtrar (ex: Dipirona, Abocath, MED-001)..."
+                        value={medSearchTerm}
+                        onChange={(e) => setMedSearchTerm(e.target.value)}
+                        className="w-full pl-9 pr-3 py-2.5 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                        autoFocus
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Clique no botão (+) Adicionar para incluir o item no lote</label>
+                    <div className="max-h-56 overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100">
+                      {filteredMedsForLoss.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-400">Nenhum medicamento encontrado para "{medSearchTerm}"</div>
+                      ) : (
+                        filteredMedsForLoss.map(m => (
+                          <div
+                            key={m.id}
+                            className="p-3 text-xs flex items-center justify-between hover:bg-slate-50 transition"
+                          >
+                            <div>
+                              <div className="font-bold text-slate-900">[{m.codigo}] {m.nome_comercial} <span className="font-normal text-slate-500">({m.principio_ativo})</span></div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">{m.apresentacao} • {m.categoria}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => addMedicationToBatch(m.id)}
+                              className="px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl flex items-center gap-1.5 shadow-sm transition"
+                            >
+                              <Icon name="plus" className="w-3.5 h-3.5" />
+                              <span>Adicionar</span>
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="pt-4 flex justify-between">
+                  <button onClick={() => setStep(1)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Voltar</button>
+                  <button disabled={selectedItems.length === 0} onClick={() => setStep(3)} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                    <span>Avançar ({selectedItems.length} Itens)</span>
+                    <Icon name="arrow-right" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 3 && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Etapa 3: Motivo individual e Data da Ocorrência</h3>
+                
+                <div className="mb-3">
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Data da Ocorrência (Válida para todo o lote)</label>
+                  <input type="date" value={dataPerda} onChange={(e) => setDataPerda(e.target.value)} className="w-full sm:w-64 p-2.5 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                </div>
+
+                <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                  {selectedItems.map((item, idx) => {
+                    const m = medications.find(med => String(med.id) === String(item.medId));
+                    return (
+                      <div key={item.instanceId} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                        <div className="font-bold text-xs text-slate-900">
+                          {idx + 1}. [{m?.codigo}] {m?.nome_comercial} ({m?.principio_ativo})
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-600 mb-1">Motivo / Justificativa Sanitária</label>
+                          <select
+                            value={item.motivo}
+                            onChange={(e) => updateItemField(item.instanceId, 'motivo', e.target.value)}
+                            className="w-full p-2 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500"
+                          >
+                            {motives.map(mot => <option key={mot.id} value={mot.titulo}>{mot.titulo}</option>)}
+                          </select>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-4 flex justify-between">
+                  <button onClick={() => setStep(2)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Voltar</button>
+                  <button onClick={() => setStep(4)} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                    <span>Próximo Passo</span>
+                    <Icon name="arrow-right" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 4 && (
+              <div className="space-y-4">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Etapa 4: Quantidade e Rastreabilidade por Item</h3>
+                
+                <div className="space-y-3 max-h-72 overflow-y-auto pr-1">
+                  {selectedItems.map((item, idx) => {
+                    const m = medications.find(med => String(med.id) === String(item.medId));
+                    const selectedMot = motives.find(mot => mot.titulo === item.motivo);
+                    const isRecall = selectedMot?.titulo?.toLowerCase().includes('recall') || selectedMot?.titulo?.toLowerCase().includes('recolhimento');
+                    const isVencimento = selectedMot?.titulo?.toLowerCase().includes('vencimento');
+
+                    return (
+                      <div key={item.instanceId} className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                        <div className="font-bold text-xs text-slate-900">
+                          {idx + 1}. [{m?.codigo}] {m?.nome_comercial} • <span className="text-blue-600">{item.motivo}</span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Qtd Descartada</label>
+                            <input
+                              type="number"
+                              min="1"
+                              value={item.quantidade}
+                              onChange={(e) => updateItemField(item.instanceId, 'quantidade', e.target.value)}
+                              className="w-full p-2 border border-slate-300 rounded-xl text-xs"
+                              required
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Lote Físico</label>
+                            <input
+                              type="text"
+                              placeholder="ex: L-998231"
+                              value={item.lote === 'N/A' ? '' : item.lote}
+                              onChange={(e) => updateItemField(item.instanceId, 'lote', e.target.value)}
+                              className="w-full p-2 border border-slate-300 rounded-xl text-xs uppercase"
+                              required={isRecall}
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-semibold text-slate-600 mb-0.5">Validade</label>
+                            <input
+                              type="date"
+                              value={item.validade === 'N/A' ? '' : item.validade}
+                              onChange={(e) => updateItemField(item.instanceId, 'validade', e.target.value)}
+                              className="w-full p-2 border border-slate-300 rounded-xl text-xs"
+                              required={isRecall || isVencimento}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="pt-4 flex justify-between">
+                  <button onClick={() => setStep(3)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Voltar</button>
+                  <button onClick={() => setStep(5)} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                    <span>Revisar Dados do Lote</span>
+                    <Icon name="arrow-right" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 5 && (
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Etapa 5: Confirmação do Lote de Perdas</h3>
+                  <button
+                    type="button"
+                    onClick={() => setStep(2)}
+                    className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs rounded-xl flex items-center gap-1.5 border border-blue-200 transition"
+                  >
+                    <Icon name="plus-circle" />
+                    <span>Adicionar Mais Medicamentos</span>
+                  </button>
+                </div>
+
+                <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs space-y-3 max-h-64 overflow-y-auto">
+                  <div className="pb-2 border-b border-slate-200 flex justify-between text-slate-700">
+                    <span><strong>Data da Ocorrência:</strong> {dataPerda}</span>
+                    <span><strong>Total de Itens:</strong> {selectedItems.length}</span>
+                  </div>
+                  
+                  {selectedItems.map((item, idx) => {
+                    const m = medications.find(med => String(med.id) === String(item.medId));
+                    return (
+                      <div key={item.instanceId} className="bg-white p-2.5 rounded-lg border border-slate-200">
+                        <div className="font-bold text-slate-900">{idx + 1}. [{m?.codigo}] {m?.nome_comercial}</div>
+                        <div className="text-slate-600 text-[11px] mt-0.5">
+                          Qtd: <strong>{item.quantidade} un.</strong> • Motivo: <strong>{item.motivo}</strong> • Lote: <strong>{item.lote || 'N/A'}</strong>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="text-amber-700 font-medium text-[11px] pt-1">
+                    ℹ️ Todos os itens listados acima darão entrada na fila "Pendente de Baixa Tasy" sob responsabilidade de: <strong>{currentUser?.nome_completo}</strong>.
+                  </div>
+                </div>
+
+                <div className="pt-4 flex justify-between">
+                  <button onClick={() => setStep(4)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Voltar</button>
+                  <button onClick={() => setStep(6)} className="px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                    <span>Ir Para Assinatura Digital</span>
+                    <Icon name="arrow-right" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {step === 6 && (
+              <form onSubmit={handleFinishBatch} className="space-y-4">
+                <h3 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Etapa 6: Assinatura Eletrônica do Colaborador</h3>
+                <p className="text-xs text-slate-500">
+                  Confirme ou digite sua senha de acesso para registrar este lote contendo <strong>{selectedItems.length} medicamento(s)</strong> como <strong>{currentUser?.nome_completo}</strong>.
+                </p>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Senha de Confirmação (@{currentUser?.username})</label>
+                  <input
+                    type="password"
+                    placeholder="Informe sua senha (ou deixe em branco se autenticado via sessão compartilhada)..."
+                    value={colabSenha}
+                    onChange={(e) => setColabSenha(e.target.value)}
+                    className="w-full p-3 border border-slate-300 rounded-xl text-xs focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                    autoFocus
+                  />
+                </div>
+
+                <div className="pt-4 flex justify-between">
+                  <button type="button" onClick={() => setStep(5)} className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-xl">Voltar</button>
+                  <button type="submit" className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-lg shadow-emerald-600/20">
+                    <Icon name="check-circle-2" />
+                    <span>Assinar Lote e Enviar para Fila Tasy</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    function DefermentQueueModule({ records = [], medications = [], units = [], users = [], currentUser, initialUnitId = null, onBatchApprove, onReject, showToast, openLoginModal }) {
+      const [selectedUnit, setSelectedUnit] = useState(initialUnitId || units[0]?.id || 'u1');
+      const [selectedItemIds, setSelectedItemIds] = useState([]);
+      const [showApprovalModal, setShowApprovalModal] = useState(false);
+      const [numRequisicao, setNumRequisicao] = useState('');
+      const [farmPassword, setFarmPassword] = useState('');
+
+      useEffect(() => {
+        if (initialUnitId) {
+          setSelectedUnit(initialUnitId);
+          setSelectedItemIds([]);
+        }
+      }, [initialUnitId]);
+
+      const pendingRecords = useMemo(() => {
+        return (records || []).filter(r => r.status === 'PENDENTE_BAIXA' && String(r.unidade_id) === String(selectedUnit));
+      }, [records, selectedUnit]);
+
+      const toggleSelectItem = (id) => {
+        setSelectedItemIds(prev => 
+          prev.includes(id) ? prev.filter(itemId => itemId !== id) : [...prev, id]
+        );
+      };
+
+      const toggleSelectAll = () => {
+        if (selectedItemIds.length === pendingRecords.length) {
+          setSelectedItemIds([]);
+        } else {
+          setSelectedItemIds(pendingRecords.map(r => r.id));
+        }
+      };
+
+      const handleOpenApprovalModal = () => {
+        if (!currentUser) {
+          showToast('Autenticação necessária para homologar baixas.', 'error');
+          openLoginModal();
+          return;
+        }
+
+        if (!hasFullLossPrivileges(currentUser)) {
+          showToast('Apenas Farmacêuticos possuem permissão para efetivar baixas.', 'error');
+          return;
+        }
+
+        if (selectedItemIds.length === 0) {
+          showToast('Selecione ao menos um item da fila para dar baixa.', 'warning');
+          return;
+        }
+
+        setNumRequisicao('');
+        setFarmPassword('');
+        setShowApprovalModal(true);
+      };
+
+      const handleSubmitBatchApproval = (e) => {
+        e.preventDefault();
+
+        if (currentUser.senha_hash && farmPassword && currentUser.senha_hash !== farmPassword) {
+          showToast('Senha do Farmacêutico incorreta!', 'error');
+          return;
+        }
+
+        if (!numRequisicao.trim()) {
+          showToast('Informe o número da requisição do Tasy!', 'warning');
+          return;
+        }
+
+        onBatchApprove(selectedItemIds, numRequisicao.trim().toUpperCase(), currentUser.id);
+        setSelectedItemIds([]);
+        setShowApprovalModal(false);
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="shield-alert" className="text-amber-600 w-5 h-5" />
+                Pendente de Baixa no Tasy
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">
+                Fila de lançamentos aguardando atribuição da requisição e baixa pelo Farmacêutico.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+              {units.map(u => {
+                const count = (records || []).filter(r => r.status === 'PENDENTE_BAIXA' && String(r.unidade_id) === String(u.id)).length;
+                return (
+                  <button
+                    key={u.id}
+                    onClick={() => { setSelectedUnit(u.id); setSelectedItemIds([]); }}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-2 ${
+                      selectedUnit === u.id ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <span>{u.nome}</span>
+                    {count > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px]">
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={pendingRecords.length > 0 && selectedItemIds.length === pendingRecords.length}
+                  onChange={toggleSelectAll}
+                  disabled={pendingRecords.length === 0}
+                  className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                />
+                <span className="text-xs font-bold text-slate-700">
+                  Selecionar Todos ({selectedItemIds.length} de {pendingRecords.length} selecionados)
+                </span>
+              </div>
+
+              <button
+                disabled={selectedItemIds.length === 0}
+                onClick={handleOpenApprovalModal}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition shadow-md shadow-emerald-600/20"
+              >
+                <Icon name="check-circle-2" />
+                <span>Dar Baixa no Tasy ({selectedItemIds.length})</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="px-4 py-3 w-10"></th>
+                    <th className="px-4 py-3">Data</th>
+                    <th className="px-4 py-3">Medicamento</th>
+                    <th className="px-4 py-3">Qtd</th>
+                    <th className="px-4 py-3">Motivo</th>
+                    <th className="px-4 py-3">Rastreabilidade</th>
+                    <th className="px-4 py-3">Operador Marcador</th>
+                    <th className="px-4 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pendingRecords.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                        Nenhum medicamento pendente de baixa nesta farmácia.
+                      </td>
+                    </tr>
+                  ) : (
+                    pendingRecords.map(r => {
+                      const med = medications.find(m => String(m.id) === String(r.medicamento_id));
+                      const op = users.find(u => String(u.id) === String(r.colaborador_registro_id));
+                      const isChecked = selectedItemIds.includes(r.id);
+
+                      return (
+                        <tr key={r.id} className={`hover:bg-slate-50 transition ${isChecked ? 'bg-blue-50/50' : ''}`}>
+                          <td className="px-4 py-3">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleSelectItem(r.id)}
+                              className="w-4 h-4 text-blue-600 rounded border-slate-300 focus:ring-blue-500"
+                            />
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px]">{r.data_perda}</td>
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900">[{med?.codigo || 'MED'}] {med?.nome_comercial || 'Medicamento'}</div>
+                            <div className="text-[10px] text-slate-400">{med?.principio_ativo} • {med?.apresentacao}</div>
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">{r.quantidade} un.</td>
+                          <td className="px-4 py-3 font-medium text-slate-800">{r.motivo}</td>
+                          <td className="px-4 py-3 font-mono text-[11px]">
+                            <div>Lote: <span className="font-bold">{r.lote}</span></div>
+                            {r.validade && r.validade !== 'N/A' && <div className="text-[10px] text-slate-400">Val: {r.validade}</div>}
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-slate-800">{op?.nome_completo || 'Operador'}</div>
+                            <div className="text-[10px] font-mono text-slate-400">@{op?.username || 'usuario'}</div>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {hasFullLossPrivileges(currentUser) && (
+                              <button
+                                onClick={() => onReject(r.id, currentUser.id)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition"
+                                title="Rejeitar Lançamento"
+                              >
+                                <Icon name="x-circle" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {showApprovalModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+                <div className="flex items-center gap-2 text-emerald-600">
+                  <Icon name="shield-check" className="w-6 h-6" />
+                  <h3 className="text-base font-bold text-slate-900">Dar Baixa no Tasy</h3>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Você está confirmando a baixa de <strong>{selectedItemIds.length} item(ns)</strong>. Informe o número da requisição gerada no sistema Tasy.
+                </p>
+
+                <form onSubmit={handleSubmitBatchApproval} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Número da Requisição Tasy (Obrigatório)</label>
+                    <input
+                      type="text"
+                      placeholder="ex: REQ-2026-9941"
+                      value={numRequisicao}
+                      onChange={e => setNumRequisicao(e.target.value)}
+                      className="w-full p-2.5 border rounded-xl text-xs uppercase font-mono"
+                      required
+                      autoFocus
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Senha do Farmacêutico (@{currentUser?.username})</label>
+                    <input
+                      type="password"
+                      placeholder="Confirme sua senha se necessário..."
+                      value={farmPassword}
+                      onChange={e => setFarmPassword(e.target.value)}
+                      className="w-full p-2.5 border rounded-xl text-xs font-mono"
+                    />
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setShowApprovalModal(false)} className="px-4 py-2 text-xs font-semibold text-slate-600">
+                      Cancelar
+                    </button>
+                    <button type="submit" className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow-md shadow-emerald-600/20">
+                      Confirmar Baixas
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function RecordsListModule({ records = [], medications = [], units = [], users = [], currentUser, onDeleteRecord }) {
+      const [searchTerm, setSearchTerm] = useState('');
+      const [filterUnit, setFilterUnit] = useState('ALL');
+      const [filterStatus, setFilterStatus] = useState('ALL');
+
+      const filtered = useMemo(() => {
+        return (records || []).filter(r => {
+          const med = medications.find(m => String(m.id) === String(r.medicamento_id));
+          const matchSearch = !searchTerm || 
+            (med && (med.nome_comercial.toLowerCase().includes(searchTerm.toLowerCase()) || String(med.codigo).toLowerCase().includes(searchTerm.toLowerCase()))) ||
+            r.motivo.toLowerCase().includes(searchTerm.toLowerCase()) ||
+            r.lote.toLowerCase().includes(searchTerm.toLowerCase());
+
+          const matchUnit = filterUnit === 'ALL' || String(r.unidade_id) === String(filterUnit);
+          const matchStatus = filterStatus === 'ALL' || r.status === filterStatus;
+
+          return matchSearch && matchUnit && matchStatus;
+        });
+      }, [records, medications, searchTerm, filterUnit, filterStatus]);
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="file-text" className="text-blue-600 w-5 h-5" />
+                Histórico Completo de Perdas Farmacêuticas
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">Consulta geral e filtro de lançamentos de perdas.</p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Icon name="search" className="text-slate-400 absolute left-3 top-2.5 w-3.5 h-3.5" />
+                <input
+                  type="text"
+                  placeholder="Buscar por med, lote, motivo..."
+                  value={searchTerm}
+                  onChange={e => setSearchTerm(e.target.value)}
+                  className="pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none"
+                />
+              </div>
+
+              <select value={filterUnit} onChange={e => setFilterUnit(e.target.value)} className="p-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <option value="ALL">Todas as Unidades</option>
+                {units.map(u => <option key={u.id} value={u.id}>{u.nome}</option>)}
+              </select>
+
+              <select value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="p-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <option value="ALL">Todos os Status</option>
+                <option value="PENDENTE_BAIXA">Pendente Baixa Tasy</option>
+                <option value="BAIXADO">Baixado / Concluído</option>
+                <option value="REJEITADO">Rejeitado</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="px-4 py-3">Data</th>
+                    <th className="px-4 py-3">Unidade</th>
+                    <th className="px-4 py-3">Medicamento</th>
+                    <th className="px-4 py-3">Qtd</th>
+                    <th className="px-4 py-3">Motivo</th>
+                    <th className="px-4 py-3">Req / Lote</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Ações</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
+                        Nenhum registro encontrado.
+                      </td>
+                    </tr>
+                  ) : (
+                    filtered.map(r => {
+                      const med = medications.find(m => String(m.id) === String(r.medicamento_id));
+                      const u = units.find(unit => String(unit.id) === String(r.unidade_id));
+                      return (
+                        <tr key={r.id} className="hover:bg-slate-50 transition">
+                          <td className="px-4 py-3 font-mono text-[11px]">{r.data_perda}</td>
+                          <td className="px-4 py-3 font-semibold text-slate-800">{u?.nome || '-'}</td>
+                          <td className="px-4 py-3">
+                            <div className="font-bold text-slate-900">[{med?.codigo || 'MED'}] {med?.nome_comercial || 'Medicamento'}</div>
+                            <div className="text-[10px] text-slate-400">{med?.principio_ativo}</div>
+                          </td>
+                          <td className="px-4 py-3 font-bold text-slate-900">{r.quantidade} un.</td>
+                          <td className="px-4 py-3">{r.motivo}</td>
+                          <td className="px-4 py-3 font-mono text-[11px]">
+                            <div>Req: {r.num_requisicao || 'Pendente Tasy'}</div>
+                            <div className="text-[10px] text-slate-400">Lote: {r.lote}</div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              r.status === 'BAIXADO' ? 'bg-emerald-100 text-emerald-800' :
+                              r.status === 'PENDENTE_BAIXA' ? 'bg-amber-100 text-amber-800' : 'bg-rose-100 text-rose-800'
+                            }`}>
+                              {r.status === 'PENDENTE_BAIXA' ? 'PENDENTE TASY' : r.status}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            {hasFullLossPrivileges(currentUser) && (
+                              <button onClick={() => onDeleteRecord(r.id, r)} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
+                                <Icon name="trash-2" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function MedicationManagementModule({
+      medications = [], motives = [], onAddMedication, onEditMedication, onImportMedications, onDeleteMedication,
+      onAddMotive, onEditMotive, onDeleteMotive, currentUser, showToast
+    }) {
+      const [subTab, setSubTab] = useState('meds');
+      const [showAddMedModal, setShowAddMedModal] = useState(false);
+      const [showImportModal, setShowImportModal] = useState(false);
+      const [editingMed, setEditingMed] = useState(null);
+      const [searchQuery, setSearchQuery] = useState('');
+
+      const [code, setCode] = useState('');
+      const [commercialName, setCommercialName] = useState('');
+      const [activeIngredient, setActiveIngredient] = useState('');
+      const [presentation, setPresentation] = useState('');
+      const [category, setCategory] = useState('Geral');
+      const [price, setPrice] = useState(10.0);
+
+      const [importText, setImportText] = useState('');
+      const [isImporting, setIsImporting] = useState(false);
+      const [importProgress, setImportProgress] = useState(0);
+
+      const [showMotiveModal, setShowMotiveModal] = useState(false);
+      const [editingMotive, setEditingMotive] = useState(null);
+      const [motiveTitle, setMotiveTitle] = useState('');
+      const [motiveCategory, setMotiveCategory] = useState('MEDIO');
+      const [motiveDesc, setMotiveDesc] = useState('');
+
+      const displayedMeds = useMemo(() => {
+        if (!searchQuery.trim()) return medications.slice(0, 50);
+        const term = searchQuery.toLowerCase();
+        return medications.filter(m => 
+          (m.nome_comercial && m.nome_comercial.toLowerCase().includes(term)) ||
+          (m.codigo && String(m.codigo).toLowerCase().includes(term)) ||
+          (m.principio_ativo && m.principio_ativo.toLowerCase().includes(term))
+        ).slice(0, 50);
+      }, [medications, searchQuery]);
+
+      const handleSaveMed = (e) => {
+        e.preventDefault();
+        if (editingMed) {
+          onEditMedication({
+            ...editingMed,
+            codigo: code.toUpperCase(),
+            nome_comercial: commercialName,
+            principio_ativo: activeIngredient,
+            apresentacao: presentation,
+            categoria: category,
+            preco_unitario: parseFloat(price) || 0
+          });
+          setEditingMed(null);
+        } else {
+          const newMed = {
+            id: `med-${Date.now()}`,
+            codigo: code.toUpperCase() || `MED-${Date.now().toString().slice(-4)}`,
+            nome_comercial: commercialName,
+            principio_ativo: activeIngredient,
+            apresentacao: presentation,
+            categoria: category,
+            ativo: true,
+            preco_unitario: parseFloat(price) || 0
+          };
+          onAddMedication(newMed);
+        }
+        setShowAddMedModal(false);
+        resetForm();
+      };
+
+      const resetForm = () => {
+        setCode(''); setCommercialName(''); setActiveIngredient(''); setPresentation(''); setPrice(10.0);
+      };
+
+      const handleOpenEdit = (m) => {
+        if (!m) return;
+        setEditingMed(m);
+        setCode(m.codigo || '');
+        setCommercialName(m.nome_comercial || '');
+        setActiveIngredient(m.principio_ativo || '');
+        setPresentation(m.apresentacao || '');
+        setCategory(m.categoria || 'Geral');
+        setPrice(m.preco_unitario || 0);
+        setShowAddMedModal(true);
+      };
+
+      const handleOpenAddMotive = () => {
+        setEditingMotive(null);
+        setMotiveTitle('');
+        setMotiveCategory('MEDIO');
+        setMotiveDesc('');
+        setShowMotiveModal(true);
+      };
+
+      const handleOpenEditMotive = (mot) => {
+        setEditingMotive(mot);
+        setMotiveTitle(mot.titulo);
+        setMotiveCategory(mot.categoria_risco || 'MEDIO');
+        setMotiveDesc(mot.descricao || '');
+        setShowMotiveModal(true);
+      };
+
+      const handleSaveMotive = (e) => {
+        e.preventDefault();
+        if (!motiveTitle.trim()) return;
+
+        if (editingMotive) {
+          onEditMotive({
+            ...editingMotive,
+            titulo: motiveTitle.trim(),
+            categoria_risco: motiveCategory,
+            descricao: motiveDesc.trim()
+          });
+        } else {
+          onAddMotive({
+            id: `mot-${Date.now()}`,
+            titulo: motiveTitle.trim(),
+            categoria_risco: motiveCategory,
+            descricao: motiveDesc.trim()
+          });
+        }
+        setShowMotiveModal(false);
+      };
+
+      const handleProcessImport = async () => {
+        if (!importText.trim() || isImporting) return;
+        
+        setIsImporting(true);
+        setImportProgress(10);
+        await new Promise(r => setTimeout(r, 100));
+
+        const lines = importText.split('\n');
+        const parsed = [];
+
+        lines.forEach((line, idx) => {
+          if (!line.trim()) return;
+          const parts = line.includes('\t') ? line.split('\t') : line.split(';');
+          if (parts.length >= 2) {
+            parsed.push({
+              id: `med-imp-${Date.now()}-${idx}`,
+              codigo: parts[0]?.trim() || `MED-IMP-${idx}`,
+              nome_comercial: parts[1]?.trim() || 'Desconhecido',
+              principio_ativo: parts[2]?.trim() || parts[1]?.trim() || 'N/A',
+              apresentacao: parts[3]?.trim() || 'Unidade',
+              categoria: 'Geral',
+              ativo: true,
+              preco_unitario: parseFloat(parts[4]?.replace(',', '.')) || 0.0
+            });
+          }
+        });
+
+        if (parsed.length > 0) {
+          setImportProgress(60);
+          await new Promise(r => setTimeout(r, 50));
+          
+          onImportMedications(parsed);
+          
+          setImportProgress(100);
+          await new Promise(r => setTimeout(r, 150));
+
+          setImportText('');
+          setShowImportModal(false);
+        } else {
+          showToast('Nenhum formato válido identificado na importação.', 'error');
+        }
+
+        setIsImporting(false);
+        setImportProgress(0);
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="package" className="text-blue-600 w-5 h-5" />
+                Catálogo de Medicamentos Padronizados & Motivos
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">Gerenciamento completo dos itens de rotina hospitalar e justificativas de descarte.</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button onClick={() => setSubTab('meds')} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${subTab === 'meds' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                Medicamentos ({medications.length})
+              </button>
+              <button onClick={() => setSubTab('motives')} className={`px-3 py-1.5 rounded-xl text-xs font-bold transition ${subTab === 'motives' ? 'bg-blue-600 text-white' : 'bg-slate-100 text-slate-600'}`}>
+                Motivos ({motives.length})
+              </button>
+            </div>
+          </div>
+
+          {subTab === 'meds' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="Pesquisar no catálogo..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full sm:w-72 p-2 border rounded-xl text-xs"
+                />
+                {hasFullLossPrivileges(currentUser) && (
+                  <div className="flex gap-2 w-full sm:w-auto justify-end">
+                    <button onClick={() => setShowImportModal(true)} className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                      <Icon name="file-up" />
+                      <span>Importação em Lote</span>
+                    </button>
+                    <button onClick={() => { setEditingMed(null); resetForm(); setShowAddMedModal(true); }} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                      <Icon name="plus" />
+                      <span>Novo Medicamento</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+                <table className="w-full text-left text-xs text-slate-600">
+                  <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="px-4 py-3">Código</th>
+                      <th className="px-4 py-3">Nome Comercial</th>
+                      <th className="px-4 py-3">Princípio Ativo</th>
+                      <th className="px-4 py-3">Apresentação</th>
+                      <th className="px-4 py-3">Categoria</th>
+                      <th className="px-4 py-3 text-right">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {displayedMeds.map(m => (
+                      <tr
+                        key={m.id}
+                        onDoubleClick={() => hasFullLossPrivileges(currentUser) && handleOpenEdit(m)}
+                        className="hover:bg-slate-50 transition cursor-pointer select-none"
+                        title="Clique duplo para editar este medicamento"
+                      >
+                        <td className="px-4 py-3 font-mono font-bold text-slate-900">{m.codigo}</td>
+                        <td className="px-4 py-3 font-bold text-slate-900">{m.nome_comercial}</td>
+                        <td className="px-4 py-3 text-slate-500">{m.principio_ativo}</td>
+                        <td className="px-4 py-3">{m.apresentacao}</td>
+                        <td className="px-4 py-3"><span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">{m.categoria}</span></td>
+                        <td className="px-4 py-3 text-right space-x-1">
+                          {hasFullLossPrivileges(currentUser) && (
+                            <>
+                              <button onClick={(e) => { e.stopPropagation(); handleOpenEdit(m); }} className="p-1 text-slate-400 hover:text-blue-600"><Icon name="edit-3" /></button>
+                              <button onClick={(e) => { e.stopPropagation(); onDeleteMedication(m.id, m); }} className="p-1 text-slate-400 hover:text-rose-600"><Icon name="trash-2" /></button>
+                            </>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {subTab === 'motives' && (
+            <div className="space-y-4">
+              <div className="flex justify-end">
+                <button onClick={handleOpenAddMotive} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                  <Icon name="plus" />
+                  <span>Novo Motivo</span>
+                </button>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 divide-y divide-slate-100">
+                {motives.map(mot => (
+                  <div key={mot.id} className="py-3 flex items-center justify-between">
+                    <div>
+                      <h4 className="font-bold text-slate-900 text-xs">{mot.titulo}</h4>
+                      <p className="text-[11px] text-slate-500">{mot.descricao}</p>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">{mot.categoria_risco}</span>
+                      <button onClick={() => handleOpenEditMotive(mot)} className="p-1 text-slate-400 hover:text-blue-600">
+                        <Icon name="edit-3" />
+                      </button>
+                      <button onClick={() => onDeleteMotive(mot.id, mot)} className="p-1 text-slate-400 hover:text-rose-600">
+                        <Icon name="trash-2" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {showAddMedModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+                <h3 className="text-base font-bold text-slate-900">{editingMed ? 'Editar Medicamento' : 'Novo Medicamento'}</h3>
+                <form onSubmit={handleSaveMed} className="space-y-3">
+                  <input type="text" placeholder="Código (ex: MED-011)" value={code} onChange={e => setCode(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs uppercase" required />
+                  <input type="text" placeholder="Nome Comercial" value={commercialName} onChange={e => setCommercialName(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  <input type="text" placeholder="Princípio Ativo" value={activeIngredient} onChange={e => setActiveIngredient(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  <input type="text" placeholder="Apresentação (ex: Ampola 2ml)" value={presentation} onChange={e => setPresentation(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  <input type="number" step="0.01" placeholder="Preço Unitário" value={price} onChange={e => setPrice(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setShowAddMedModal(false)} className="px-4 py-2 text-xs font-semibold text-slate-600">Cancelar</button>
+                    <button type="submit" className="px-5 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl">Salvar</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {showMotiveModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+                <h3 className="text-base font-bold text-slate-900">{editingMotive ? 'Editar Motivo' : 'Novo Motivo'}</h3>
+                <form onSubmit={handleSaveMotive} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Título do Motivo</label>
+                    <input type="text" placeholder="ex: Validade Vencida" value={motiveTitle} onChange={e => setMotiveTitle(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Categoria de Risco</label>
+                    <select value={motiveCategory} onChange={e => setMotiveCategory(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs">
+                      <option value="BAIXO">BAIXO</option>
+                      <option value="MEDIO">MEDIO</option>
+                      <option value="ALTO">ALTO</option>
+                      <option value="CRITICO">CRITICO</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Descrição</label>
+                    <input type="text" placeholder="Breve justificativa..." value={motiveDesc} onChange={e => setMotiveDesc(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" />
+                  </div>
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setShowMotiveModal(false)} className="px-4 py-2 text-xs font-semibold text-slate-600">Cancelar</button>
+                    <button type="submit" className="px-5 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl">Salvar Motivo</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {showImportModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+                <h3 className="text-base font-bold text-slate-900">Importar Medicamentos em Lote</h3>
+                <p className="text-xs text-slate-500">Cole a lista da sua planilha (Código; Nome Comercial; Princípio Ativo; Apresentação; Preço).</p>
+                
+                <textarea 
+                  rows={6} 
+                  placeholder="MED-101; Dipirona 500mg; Dipirona; Ampola 2ml; 2.50" 
+                  value={importText} 
+                  onChange={e => setImportText(e.target.value)} 
+                  disabled={isImporting}
+                  className="w-full p-3 border rounded-xl text-xs font-mono disabled:opacity-50" 
+                />
+
+                {isImporting && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-xs font-bold text-slate-600">
+                      <span>Processando lista...</span>
+                      <span>{importProgress}%</span>
+                    </div>
+                    <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                      <div className="bg-emerald-600 h-full transition-all duration-300" style={{ width: `${importProgress}%` }}></div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button 
+                    onClick={() => setShowImportModal(false)} 
+                    disabled={isImporting}
+                    className="px-4 py-2 text-xs font-semibold text-slate-600 disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                  <button 
+                    onClick={handleProcessImport} 
+                    disabled={isImporting || !importText.trim()}
+                    className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl flex items-center gap-2"
+                  >
+                    {isImporting && <Icon name="refresh-cw" className="animate-spin w-3.5 h-3.5" />}
+                    <span>{isImporting ? 'Processando...' : 'Processar Importação'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function UserManagementModule({ users = [], onAddUser, onResetPassword, onDeleteUser, currentUser, showToast }) {
+      const [showAddUserModal, setShowAddUserModal] = useState(false);
+      const [username, setUsername] = useState('');
+      const [fullName, setFullName] = useState('');
+      const [profile, setProfile] = useState('AUXILIAR');
+      const [crf, setCrf] = useState('');
+
+      const handleCreateUser = (e) => {
+        e.preventDefault();
+        if (users.some(u => u.username.toLowerCase() === username.trim().toLowerCase())) {
+          showToast('O nome de usuário já existe no sistema!', 'error');
+          return;
+        }
+
+        const newUser = {
+          id: `usr-${Date.now()}`,
+          username: username.trim().toLowerCase(),
+          nome_completo: fullName.trim(),
+          perfil: profile,
+          crf: (profile === 'FARMACEUTICO' || profile === 'ADMIN') ? crf.trim() : '',
+          senha_hash: '123456',
+          requerer_troca_senha: true
+        };
+
+        onAddUser(newUser);
+        setShowAddUserModal(false);
+        setUsername(''); setFullName(''); setCrf('');
+      };
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="users" className="text-blue-600 w-5 h-5" />
+                Gestão de Usuários e Equipe Farmacêutica
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">Cadastro com validação de unicidade de login e privilégios de acesso.</p>
+            </div>
+
+            {hasFullLossPrivileges(currentUser) && (
+              <button onClick={() => setShowAddUserModal(true)} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold flex items-center gap-2 transition">
+                <Icon name="user-plus" />
+                <span>Cadastrar Usuário</span>
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {users.map(u => (
+              <div key={u.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between space-y-3">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      u.perfil === 'FARMACEUTICO' ? 'bg-purple-100 text-purple-800' : 'bg-blue-100 text-blue-800'
+                    }`}>
+                      {u.perfil}
+                    </span>
+                    <span className="text-xs font-mono text-slate-400">@{u.username}</span>
+                  </div>
+                  <h4 className="font-bold text-slate-900 text-sm mt-2">{u.nome_completo}</h4>
+                  {u.crf && <p className="text-xs text-purple-700 font-semibold">{u.crf}</p>}
+                </div>
+
+                {hasFullLossPrivileges(currentUser) && (
+                  <div className="flex items-center justify-between pt-3 border-t border-slate-100">
+                    <button onClick={() => onResetPassword(u.id, u.username)} className="text-xs text-amber-600 hover:underline font-semibold flex items-center gap-1">
+                      <Icon name="refresh-cw" className="w-3.5 h-3.5" />
+                      Resetar Senha
+                    </button>
+                    {String(u.id) !== String(currentUser.id) && (
+                      <button onClick={() => onDeleteUser(u.id, u)} className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition">
+                        <Icon name="trash-2" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {showAddUserModal && (
+            <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+                <h3 className="text-base font-bold text-slate-900">Novo Colaborador / Farmacêutico</h3>
+                <form onSubmit={handleCreateUser} className="space-y-3">
+                  <input type="text" placeholder="Username único (ex: colab.marcos)" value={username} onChange={e => setUsername(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs font-mono" required />
+                  <input type="text" placeholder="Nome Completo" value={fullName} onChange={e => setFullName(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  <select value={profile} onChange={e => setProfile(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs">
+                    <option value="AUXILIAR">Auxiliar</option>
+                    <option value="FARMACEUTICO">Farmacêutico</option>
+                    <option value="ADMIN">Administrador</option>
+                  </select>
+                  {(profile === 'FARMACEUTICO' || profile === 'ADMIN') && (
+                    <input type="text" placeholder="Registro CRF (ex: CRF-SP 12.345)" value={crf} onChange={e => setCrf(e.target.value)} className="w-full p-2.5 border rounded-xl text-xs" required />
+                  )}
+                  <div className="flex justify-end gap-2 pt-2">
+                    <button type="button" onClick={() => setShowAddUserModal(false)} className="px-4 py-2 text-xs font-semibold text-slate-600">Cancelar</button>
+                    <button type="submit" className="px-5 py-2 bg-blue-600 text-white font-bold text-xs rounded-xl">Cadastrar</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    function AuditLogModule({ auditLogs = [], currentUser, onResetAudit }) {
+      const [searchTerm, setSearchTerm] = useState('');
+
+      const filteredLogs = useMemo(() => {
+        return (auditLogs || []).filter(log =>
+          (log.nome_usuario && log.nome_usuario.toLowerCase().includes(searchTerm.toLowerCase())) ||
+          (log.tipo_acao && log.tipo_acao.toLowerCase().includes(searchTerm.toLowerCase())) ||
+          (log.tabela_afetada && log.tabela_afetada.toLowerCase().includes(searchTerm.toLowerCase())) ||
+          (log.payload_detalhado && log.payload_detalhado.toLowerCase().includes(searchTerm.toLowerCase()))
+        );
+      }, [auditLogs, searchTerm]);
+
+      return (
+        <div className="space-y-4">
+          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
+                <Icon name="history" className="text-emerald-600 w-5 h-5" />
+                Rastro Imutável de Auditoria (Audit Trail)
+              </h2>
+              <p className="text-xs text-slate-500 mt-1">Logs detalhados de todas as ações de baixa, edições, exclusões e registros.</p>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="relative w-64">
+                <Icon name="search" className="text-slate-400 absolute left-3 top-2.5 w-3.5 h-3.5" />
+                <input
+                  type="text"
+                  placeholder="Filtrar por usuário, ação, payload..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full pl-8 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none"
+                />
+              </div>
+
+              {(currentUser?.username === 'admin' || currentUser?.perfil === 'ADMIN') && (
+                <button
+                  onClick={onResetAudit}
+                  className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl flex items-center gap-1 transition"
+                  title="Apenas Admin: Zerar Auditoria"
+                >
+                  <Icon name="trash-2" className="w-3.5 h-3.5" />
+                  <span>Zerar Logs (Admin)</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs text-slate-600">
+                <thead className="bg-slate-100 text-slate-700 font-semibold uppercase tracking-wider text-[10px]">
+                  <tr>
+                    <th className="px-4 py-3">Data / Hora</th>
+                    <th className="px-4 py-3">Usuário</th>
+                    <th className="px-4 py-3">Perfil</th>
+                    <th className="px-4 py-3">Operação</th>
+                    <th className="px-4 py-3">Tabela Afetada</th>
+                    <th className="px-4 py-3">Payload / Descrição Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 font-mono text-[11px]">
+                  {filteredLogs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-400 font-sans">
+                        Nenhum rastro de auditoria registrado no momento.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredLogs.map(log => (
+                      <tr key={log.id} className="hover:bg-slate-50 transition">
+                        <td className="px-4 py-3 text-slate-500 whitespace-nowrap">{new Date(log.timestamp_operacao).toLocaleString('pt-BR')}</td>
+                        <td className="px-4 py-3 font-bold text-slate-900 font-sans">{log.nome_usuario}</td>
+                        <td className="px-4 py-3 font-sans">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold">{log.perfil_usuario}</span>
+                        </td>
+                        <td className="px-4 py-3 font-sans">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            log.tipo_acao === 'INSERCAO' ? 'bg-emerald-100 text-emerald-800' :
+                            log.tipo_acao === 'EXCLUSAO' ? 'bg-rose-100 text-rose-800' : 'bg-purple-100 text-purple-800'
+                          }`}>
+                            {log.tipo_acao}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 font-bold text-slate-700">{log.tabela_afetada}</td>
+                        <td className="px-4 py-3 text-slate-700 font-sans max-w-md">
+                          {log.payload_detalhado ? log.payload_detalhado : (log.dados_novos ? `Novos: ${log.dados_novos}` : '-')}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function UserSwitchModal({ users = [], onLoginSuccess, onPasswordResetComplete, onLogout, onClose, showToast }) {
+      const [usernameInput, setUsernameInput] = useState('');
+      const [passwordInput, setPasswordInput] = useState('');
+      const [step, setStep] = useState('LOGIN');
+      const [foundUser, setFoundUser] = useState(null);
+      const [newPassword, setNewPassword] = useState('');
+      const [confirmPassword, setConfirmPassword] = useState('');
+
+      const handleLoginSubmit = (e) => {
+        e.preventDefault();
+        const user = users.find(u => u.username.toLowerCase() === usernameInput.trim().toLowerCase());
+
+        if (!user) {
+          showToast('Usuário não encontrado!', 'error');
+          return;
+        }
+
+        if (user.requerer_troca_senha) {
+          setFoundUser(user);
+          setStep('RESET_REQUIRED');
+          return;
+        }
+
+        if (user.senha_hash && user.senha_hash !== passwordInput) {
+          showToast('Senha incorreta!', 'error');
+          return;
+        }
+
+        onLoginSuccess(user);
+      };
+
+      const handleSetNewPassword = (e) => {
+        e.preventDefault();
+        if (newPassword.length < 4) {
+          showToast('A senha deve conter no mínimo 4 caracteres.', 'error');
+          return;
+        }
+
+        if (newPassword !== confirmPassword) {
+          showToast('As senhas digitadas não coincidem!', 'error');
+          return;
+        }
+
+        onPasswordResetComplete(foundUser.id, newPassword);
+      };
+
+      return (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-200">
+            {step === 'LOGIN' ? (
+              <div>
+                <h3 className="text-base font-bold text-slate-900 mb-1 flex items-center gap-2">
+                  <Icon name="key" className="text-blue-600 w-5 h-5" />
+                  Autenticação Obrigatória
+                </h3>
+                <p className="text-xs text-slate-500 mb-4">Informe suas credenciais para acessar o sistema.</p>
+
+                <form onSubmit={handleLoginSubmit} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nome de Usuário (@)</label>
+                    <input
+                      type="text"
+                      placeholder="ex: admin"
+                      value={usernameInput}
+                      onChange={e => setUsernameInput(e.target.value)}
+                      className="w-full p-2.5 border rounded-xl text-xs font-mono"
+                      required
+                      autoFocus
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Senha de Acesso</label>
+                    <input
+                      type="password"
+                      placeholder="••••••••"
+                      value={passwordInput}
+                      onChange={e => setPasswordInput(e.target.value)}
+                      className="w-full p-2.5 border rounded-xl text-xs font-mono"
+                      required
+                    />
+                  </div>
+
+                  <button type="submit" className="w-full py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-blue-600/20">
+                    Entrar no Sistema
+                  </button>
+                </form>
+              </div>
+            ) : (
+              <div>
+                <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 mb-4">
+                  <h3 className="text-xs font-bold text-amber-900 flex items-center gap-1.5">
+                    <Icon name="shield-alert" className="text-amber-600 w-4 h-4" />
+                    Redefinição Obrigatória de Senha
+                  </h3>
+                  <p className="text-[11px] text-amber-800 mt-0.5">Olá, <strong>{foundUser?.nome_completo}</strong>! Defina sua nova senha.</p>
+                </div>
+
+                <form onSubmit={handleSetNewPassword} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nova Senha</label>
+                    <input
+                      type="password"
+                      placeholder="Digite sua nova senha"
+                      value={newPassword}
+                      onChange={e => setNewPassword(e.target.value)}
+                      className="w-full p-2.5 border rounded-xl text-xs font-mono"
+                      required
+                      autoFocus
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Repetir Nova Senha</label>
+                    <input
+                      type="password"
+                      placeholder="Repita a senha para confirmar"
+                      value={confirmPassword}
+                      onChange={e => setConfirmPassword(e.target.value)}
+                      className="w-full p-2.5 border rounded-xl text-xs font-mono"
+                      required
+                    />
+                  </div>
+
+                  <button type="submit" className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-emerald-600/20">
+                    Salvar Nova Senha e Conectar
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    // ==========================================
+    // MAIN APP COMPONENT
+    // ==========================================
+    function App() {
+      const launchIntent = useMemo(() => resolveLossLaunchIntent(), []);
+      const [activeTab, setActiveTab] = useState(launchIntent.tab || 'dashboard');
+      const [toast, setToast] = useState(null);
+      const [syncStatus, setSyncStatus] = useState('Conectando à Nuvem...');
+
+      const [units] = useState(UNITS_SEED);
+      const [motives, setMotives] = useState(INITIAL_MOTIVES);
+      const [medications, setMedications] = useState(MEDICATIONS_SEED);
+      
+      const [users, setUsers] = useState(() => {
+        const syncedPpUsers = getBridgeUsers();
+        if (syncedPpUsers.length === 0) return INITIAL_USERS;
+        const map = new Map();
+        INITIAL_USERS.forEach(u => map.set(u.username, { ...u, perfil: normalizeLossProfile(u) }));
+        syncedPpUsers.forEach(u => map.set(u.username, { ...u, perfil: normalizeLossProfile(u) }));
+        return Array.from(map.values());
+      });
+      const [records, setRecords] = useState(INITIAL_RECORDS);
+      const [auditLogs, setAuditLogs] = useState([]);
+
+      const [currentUser, setCurrentUser] = useState(() => {
+        const syncedPpUsers = getBridgeUsers();
+        const combined = [...INITIAL_USERS, ...syncedPpUsers];
+        return resolveSharedSessionUser(combined);
+      });
+      const [showUserModal, setShowUserModal] = useState(() => {
+        const syncedPpUsers = getBridgeUsers();
+        const combined = [...INITIAL_USERS, ...syncedPpUsers];
+        return !resolveSharedSessionUser(combined);
+      });
+
+      const timeoutRef = useRef(null);
+      const INACTIVITY_LIMIT_MS = 5 * 60 * 1000; // 5 minutos
+
+      const handleUserLogoutDueToInactivity = () => {
+        if (currentUser) {
+          setCurrentUser(null);
+          setShowUserModal(true);
+          showToast('Sessão expirada por inatividade (5 minutos). Faça login novamente.', 'warning');
+        }
+      };
+
+      const resetInactivityTimer = () => {
+        if (timeoutRef.current) clearTimeout(timeoutRef.current);
+        if (currentUser) {
+          timeoutRef.current = setTimeout(handleUserLogoutDueToInactivity, INACTIVITY_LIMIT_MS);
+        }
+      };
+
+      useEffect(() => {
+        if (currentUser) {
+          resetInactivityTimer();
+          const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
+          const handleActivity = () => resetInactivityTimer();
+
+          events.forEach(event => window.addEventListener(event, handleActivity));
+
+          return () => {
+            if (timeoutRef.current) clearTimeout(timeoutRef.current);
+            events.forEach(event => window.removeEventListener(event, handleActivity));
+          };
+        }
+      }, [currentUser]);
+
+      useEffect(() => {
+        const syncFromPassageStorage = () => {
+          const syncedPpUsers = getBridgeUsers();
+          setUsers(prev => {
+            const map = new Map();
+            prev.forEach(u => map.set(u.username, u));
+            syncedPpUsers.forEach(u => map.set(u.username, u));
+            const nextList = Array.from(map.values());
+
+            const sharedUser = resolveSharedSessionUser(nextList);
+            if (sharedUser && !sharedUser.requerer_troca_senha) {
+              setCurrentUser(sharedUser);
+              setShowUserModal(false);
+            }
+            return nextList;
+          });
+
+          const intent = resolveLossLaunchIntent();
+          if (intent.tab) {
+            const mergedCandidates = (() => {
+              const m = new Map();
+              INITIAL_USERS.forEach(u => m.set(u.username, u));
+              syncedPpUsers.forEach(u => m.set(u.username, u));
+              return Array.from(m.values());
+            })();
+            const activeUserCandidate = resolveSharedSessionUser(mergedCandidates) || currentUser;
+            if (intent.tab !== 'deferment' || hasFullLossPrivileges(activeUserCandidate)) {
+              setActiveTab(intent.tab);
+            }
+          }
+        };
+
+        syncFromPassageStorage();
+        window.addEventListener('storage', syncFromPassageStorage);
+        return () => window.removeEventListener('storage', syncFromPassageStorage);
+      }, []);
+
+      const loadDataFromCloud = async () => {
+        const syncedPpUsers = getBridgeUsers();
+
+        if (!supabaseClient) {
+          setSyncStatus('Modo Local');
+          const mergedLocalUsers = (() => {
+            const map = new Map();
+            INITIAL_USERS.forEach(u => map.set(u.username, u));
+            syncedPpUsers.forEach(u => map.set(u.username, u));
+            return Array.from(map.values());
+          })();
+          setUsers(mergedLocalUsers);
+          const sharedUser = resolveSharedSessionUser(mergedLocalUsers);
+          if (sharedUser && !sharedUser.requerer_troca_senha) {
+            setCurrentUser(sharedUser);
+            setShowUserModal(false);
+          }
+          return;
+        }
+
+        try {
+          setSyncStatus('Carregando da Nuvem...');
+
+          const { data, error } = await supabaseClient.from('app_state').select('*').eq('id', 1).single();
+          
+          let mergedUsersList = [...INITIAL_USERS];
+          if (data && data.payload) {
+            if (data.payload.records) setRecords(data.payload.records);
+            if (data.payload.auditLogs) setAuditLogs(data.payload.auditLogs);
+            if (data.payload.motives) setMotives(data.payload.motives);
+
+            if (data.payload.users && data.payload.users.length > 0) {
+              const cloudUsers = data.payload.users;
+              const map = new Map();
+              INITIAL_USERS.forEach(u => map.set(u.username, u));
+              cloudUsers.forEach(u => map.set(u.username, { ...u, perfil: normalizeLossProfile(u) }));
+              syncedPpUsers.forEach(u => map.set(u.username, u));
+              mergedUsersList = Array.from(map.values());
+              setUsers(mergedUsersList);
+            } else if (syncedPpUsers.length > 0) {
+              const map = new Map();
+              INITIAL_USERS.forEach(u => map.set(u.username, u));
+              syncedPpUsers.forEach(u => map.set(u.username, u));
+              mergedUsersList = Array.from(map.values());
+              setUsers(mergedUsersList);
+            }
+          } else if (syncedPpUsers.length > 0) {
+            const map = new Map();
+            INITIAL_USERS.forEach(u => map.set(u.username, u));
+            syncedPpUsers.forEach(u => map.set(u.username, u));
+            mergedUsersList = Array.from(map.values());
+            setUsers(mergedUsersList);
+          }
+
+          const sharedUser = resolveSharedSessionUser(mergedUsersList);
+          if (sharedUser && !sharedUser.requerer_troca_senha) {
+            setCurrentUser(sharedUser);
+            setShowUserModal(false);
+          }
+
+          let allMedData = [];
+          let page = 0;
+          const pageSize = 1000;
+          let fetchMore = true;
+
+          while (fetchMore) {
+            const { data: medData, error: medError } = await supabaseClient
+              .from('medications')
+              .select('*')
+              .range(page * pageSize, (page + 1) * pageSize - 1);
+
+            if (medError) {
+              console.error('Erro na paginação de medicamentos:', medError);
+              break;
+            }
+
+            if (medData && medData.length > 0) {
+              allMedData = allMedData.concat(medData);
+              if (medData.length < pageSize) {
+                fetchMore = false;
+              } else {
+                page++;
+              }
+            } else {
+              fetchMore = false;
+            }
+          }
+
+          if (allMedData.length > 0) {
+            const formattedMeds = allMedData.map((m, idx) => ({
+              id: m.id ? String(m.id) : `med-${idx}`,
+              codigo: m.codigo || `MED-${idx}`,
+              nome_comercial: m.nome_comercial || 'Sem Nome',
+              principio_ativo: m.principio_ativo || m.nome_comercial || 'N/A',
+              apresentacao: m.apresentacao || 'Unidade',
+              categoria: m.categoria || 'Geral',
+              ativo: m.ativo !== undefined ? m.ativo : true,
+              preco_unitario: Number(m.preco_unitario) || 0.0
+            }));
+            setMedications(formattedMeds);
+          } else if (data && data.payload && data.payload.medications) {
+            setMedications(data.payload.medications);
+          }
+
+          setSyncStatus('Sincronizado na Nuvem');
+        } catch(e) {
+          console.error(e);
+          setSyncStatus('Erro de Conexão com Nuvem');
+        }
+      };
+
+      useEffect(() => {
+        loadDataFromCloud();
+      }, []);
+
+      const saveDataToCloud = async (newRecords, newMeds, newUsers, newAudits, newMotives) => {
+        if (!supabaseClient) return;
+
+        const currentRecs = newRecords || records;
+        const currentMeds = newMeds || medications;
+        const currentUsers = newUsers || users;
+        const currentAudits = newAudits || auditLogs;
+        const currentMotives = newMotives || motives;
+
+        try {
+          setSyncStatus('Salvando na Nuvem...');
+          const { error } = await supabaseClient.from('app_state').upsert({
+            id: 1,
+            payload: {
+              records: currentRecs,
+              medications: currentMeds,
+              users: currentUsers,
+              auditLogs: currentAudits,
+              motives: currentMotives
+            },
+            updated_at: new Date().toISOString()
+          });
+
+          if (error) {
+            console.error('Erro ao salvar no Supabase:', error);
+            setSyncStatus('Erro ao Salvar');
+            showToast('Erro ao sincronizar com o Supabase!', 'error');
+          } else {
+            setSyncStatus('Sincronizado na Nuvem');
+          }
+        } catch(e) {
+          console.error(e);
+          setSyncStatus('Erro de Conexão');
+        }
+      };
+
+      const showToast = (message, type = 'success') => {
+        setToast({ message, type });
+        setTimeout(() => setToast(null), 4000);
+      };
+
+      const addAuditLog = (action, table, recordId, prevData, newData, customMessage = '') => {
+        const newLog = {
+          id: `log-${Date.now()}`,
+          timestamp_operacao: new Date().toISOString(),
+          usuario_id: currentUser ? currentUser.id : 'sistema',
+          nome_usuario: currentUser ? currentUser.nome_completo : 'Sistema',
+          perfil_usuario: currentUser ? currentUser.perfil : 'SISTEMA',
+          tipo_acao: action,
+          tabela_afetada: table,
+          registro_id: recordId,
+          dados_anteriores: prevData ? JSON.stringify(prevData) : null,
+          dados_novos: newData ? JSON.stringify(newData) : null,
+          payload_detalhado: customMessage,
+          endereco_ip: 'Estação Remota'
+        };
+        const updatedAudits = [newLog, ...auditLogs];
+        setAuditLogs(updatedAudits);
+        return updatedAudits;
+      };
+
+      const handleResetAudit = () => {
+        if (currentUser?.username !== 'admin' && currentUser?.perfil !== 'ADMIN') {
+          showToast('Apenas o Administrador pode zerar a auditoria!', 'error');
+          return;
+        }
+        setAuditLogs([]);
+        saveDataToCloud(null, null, null, [], null);
+        showToast('Rastro de auditoria zerado pelo Administrador.');
+      };
+
+      const handleAddMotive = (newMotive) => {
+        const updatedMotives = [...motives, newMotive];
+        setMotives(updatedMotives);
+        const updatedAudits = addAuditLog('INSERCAO', 'MOTIVO', newMotive.id, null, newMotive, `Novo motivo adicionado: ${newMotive.titulo}`);
+        saveDataToCloud(null, null, null, updatedAudits, updatedMotives);
+        showToast(`Motivo '${newMotive.titulo}' cadastrado!`);
+      };
+
+      const handleEditMotive = (updatedMotive) => {
+        const updatedMotives = motives.map(m => m.id === updatedMotive.id ? updatedMotive : m);
+        setMotives(updatedMotives);
+        const updatedAudits = addAuditLog('EDICAO', 'MOTIVO', updatedMotive.id, null, updatedMotive, `Motivo alterado para: ${updatedMotive.titulo}`);
+        saveDataToCloud(null, null, null, updatedAudits, updatedMotives);
+        showToast(`Motivo '${updatedMotive.titulo}' atualizado!`);
+      };
+
+      const handleDeleteMotive = (motId, motObj) => {
+        const updatedMotives = motives.filter(m => m.id !== motId);
+        setMotives(updatedMotives);
+        const updatedAudits = addAuditLog('EXCLUSAO', 'MOTIVO', motId, motObj, null, `Motivo excluído: ${motObj.titulo}`);
+        saveDataToCloud(null, null, null, updatedAudits, updatedMotives);
+        showToast(`Motivo '${motObj.titulo}' excluído.`, 'warning');
+      };
+
+      const handleEditMedication = (updatedMed) => {
+        const updatedMeds = medications.map(m => String(m.id) === String(updatedMed.id) ? updatedMed : m);
+        setMedications(updatedMeds);
+        const updatedAudits = addAuditLog('EDICAO', 'MEDICAMENTO', updatedMed.id, null, updatedMed, `Medicamento alterado: ${updatedMed.nome_comercial} (${updatedMed.codigo})`);
+        saveDataToCloud(null, updatedMeds, null, updatedAudits, null);
+        showToast(`Medicamento '${updatedMed.nome_comercial}' atualizado!`);
+      };
+
+      const handleRecordBatchComplete = (newRecords) => {
+        const updatedRecords = [...newRecords, ...records];
+        setRecords(updatedRecords);
+
+        let updatedAudits = auditLogs;
+        newRecords.forEach(rec => {
+          const med = medications.find(m => String(m.id) === String(rec.medicamento_id));
+          const msg = `Lançamento de lote assinado por ${currentUser.nome_completo}: ${med?.nome_comercial || 'Med'} (Qtd: ${rec.quantidade})`;
+          updatedAudits = [{
+            id: `log-${Date.now()}-${rec.id}`,
+            timestamp_operacao: new Date().toISOString(),
+            usuario_id: currentUser.id,
+            nome_usuario: currentUser.nome_completo,
+            perfil_usuario: currentUser.perfil,
+            tipo_acao: 'INSERCAO',
+            tabela_afetada: 'REGISTRO_PERDA',
+            registro_id: rec.id,
+            dados_anteriores: null,
+            dados_novos: JSON.stringify(rec),
+            payload_detalhado: msg,
+            endereco_ip: 'Estação Remota'
+          }, ...updatedAudits];
+        });
+
+        setAuditLogs(updatedAudits);
+        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        showToast(`Lote com ${newRecords.length} item(ns) registrado com sucesso! Pendente de baixa no Tasy.`);
+        setActiveTab(hasFullLossPrivileges(currentUser) ? 'deferment' : 'records');
+      };
+
+      const handleBatchApprove = (recordIds, numReq, farmId) => {
+        const updatedRecords = records.map(r => 
+          recordIds.includes(r.id) 
+            ? { ...r, status: 'BAIXADO', num_requisicao: numReq, farmaceutico_baixa_id: farmId }
+            : r
+        );
+        setRecords(updatedRecords);
+        let updatedAudits = auditLogs;
+        recordIds.forEach(id => {
+          const recObj = records.find(x => x.id === id);
+          const med = medications.find(m => String(m.id) === String(recObj?.medicamento_id));
+          const colab = users.find(u => String(u.id) === String(recObj?.colaborador_registro_id));
+
+          const payloadMsg = `Farmacêutico ${currentUser.nome_completo} efetuou baixa e registrou a requisição Tasy Nº ${numReq} referente ao medicamento ${med?.nome_comercial || 'Med'} marcado por ${colab?.nome_completo || 'Colaborador'}.`;
+
+          updatedAudits = [{
+            id: `log-${Date.now()}-${id}`,
+            timestamp_operacao: new Date().toISOString(),
+            usuario_id: currentUser.id,
+            nome_usuario: currentUser.nome_completo,
+            perfil_usuario: currentUser.perfil,
+            tipo_acao: 'EDICAO',
+            tabela_afetada: 'REGISTRO_PERDA',
+            registro_id: id,
+            dados_anteriores: JSON.stringify({ status: 'PENDENTE_BAIXA' }),
+            dados_novos: JSON.stringify({ status: 'BAIXADO', num_requisicao: numReq }),
+            payload_detalhado: payloadMsg,
+            endereco_ip: 'Estação Remota'
+          }, ...updatedAudits];
+        });
+        setAuditLogs(updatedAudits);
+        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        showToast(`Baixa de ${recordIds.length} item(ns) efetivada com a requisição Tasy ${numReq}!`);
+      };
+
+      const handleRejectRecord = (recId, farmId) => {
+        const updatedRecords = records.map(r => r.id === recId ? { ...r, status: 'REJEITADO', farmaceutico_baixa_id: farmId } : r);
+        setRecords(updatedRecords);
+        const updatedAudits = addAuditLog('EDICAO', 'REGISTRO_PERDA', recId, { status: 'PENDENTE_BAIXA' }, { status: 'REJEITADO' }, `Farmacêutico ${currentUser.nome_completo} rejeitou o lançamento de perda ID: ${recId}`);
+        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        showToast('Registro rejeitado!', 'warning');
+      };
+
+      const handleDeleteRecord = (recId, recordObj) => {
+        const updatedRecords = records.filter(r => r.id !== recId);
+        setRecords(updatedRecords);
+        const med = medications.find(m => String(m.id) === String(recordObj.medicamento_id));
+        const updatedAudits = addAuditLog('EXCLUSAO', 'REGISTRO_PERDA', recId, recordObj, null, `Exclusão efetuada por ${currentUser.nome_completo}: Medicamento ${med?.nome_comercial || ''} (Qtd: ${recordObj.quantidade})`);
+        saveDataToCloud(updatedRecords, null, null, updatedAudits, null);
+        showToast('Lançamento excluído com registro em auditoria.', 'warning');
+      };
+
+      const handleAddUser = (newUser) => {
+        const updatedUsers = [...users, newUser];
+        setUsers(updatedUsers);
+        const updatedAudits = addAuditLog('INSERCAO', 'USUARIO', newUser.id, null, { username: newUser.username, perfil: newUser.perfil }, `Novo usuário cadastrado: @${newUser.username} (${newUser.nome_completo})`);
+        saveDataToCloud(null, null, updatedUsers, updatedAudits, null);
+        showToast(`Usuário @${newUser.username} cadastrado e salvo na nuvem!`);
+      };
+
+      const handleResetPassword = (userId, username) => {
+        const updatedUsers = users.map(u => String(u.id) === String(userId) ? { ...u, senha_hash: '', requerer_troca_senha: true } : u);
+        setUsers(updatedUsers);
+        const updatedAudits = addAuditLog('EDICAO', 'USUARIO', userId, null, { reset_senha: true }, `Senha do usuário @${username} resetada.`);
+        saveDataToCloud(null, null, updatedUsers, updatedAudits, null);
+        showToast(`Senha do usuário @${username} foi resetada na nuvem.`);
+      };
+
+      const handlePasswordResetComplete = (userId, newPassword) => {
+        let updatedUser = null;
+        const updatedUsers = users.map(u => {
+          if (String(u.id) === String(userId)) {
+            updatedUser = { ...u, senha_hash: newPassword, requerer_troca_senha: false };
+            return updatedUser;
+          }
+          return u;
+        });
+
+        if (updatedUser) {
+          setUsers(updatedUsers);
+          setCurrentUser(updatedUser);
+          setShowUserModal(false);
+          const updatedAudits = addAuditLog('EDICAO', 'USUARIO', userId, null, { senha_atualizada: true }, `Usuário @${updatedUser.username} alterou sua senha.`);
+          saveDataToCloud(null, null, updatedUsers, updatedAudits, null);
+          showToast('Senha alterada e salva na nuvem com sucesso!');
+        }
+      };
+
+      const handleDeleteUser = (userId, userObj) => {
+        const updatedUsers = users.filter(u => String(u.id) !== String(userId));
+        setUsers(updatedUsers);
+        const updatedAudits = addAuditLog('EXCLUSAO', 'USUARIO', userId, userObj, null, `Usuário excluído: @${userObj.username}`);
+        saveDataToCloud(null, null, updatedUsers, updatedAudits, null);
+        showToast(`Usuário @${userObj.username} excluído do sistema.`, 'warning');
+      };
+
+      const handleAddMedication = (newMed) => {
+        const updatedMeds = [newMed, ...medications];
+        setMedications(updatedMeds);
+        const updatedAudits = addAuditLog('INSERCAO', 'MEDICAMENTO', newMed.id, null, newMed, `Novo medicamento cadastrado: ${newMed.nome_comercial}`);
+        saveDataToCloud(null, updatedMeds, null, updatedAudits, null);
+        showToast('Medicamento cadastrado com sucesso!');
+      };
+
+      const handleImportMedications = (parsedMeds) => {
+        const updatedMeds = [...parsedMeds, ...medications];
+        setMedications(updatedMeds);
+        const updatedAudits = addAuditLog('INSERCAO_EM_LOTE', 'MEDICAMENTO', `lote-${Date.now()}`, null, { quantidade: parsedMeds.length }, `Importação em lote de ${parsedMeds.length} medicamentos`);
+        saveDataToCloud(null, updatedMeds, null, updatedAudits, null);
+        showToast(`${parsedMeds.length} medicamentos importados com sucesso!`);
+      };
+
+      const handleDeleteMedication = (medId, medObj) => {
+        const updatedMeds = medications.filter(m => String(m.id) !== String(medId));
+        setMedications(updatedMeds);
+        const updatedAudits = addAuditLog('EXCLUSAO', 'MEDICAMENTO', medId, medObj, null, `Medicamento excluído: ${medObj.nome_comercial}`);
+        saveDataToCloud(null, updatedMeds, null, updatedAudits, null);
+        showToast(`Medicamento '${medObj.nome_comercial}' excluído.`, 'warning');
+      };
+
+      const handleLogoff = () => {
+        setCurrentUser(null);
+        setShowUserModal(true);
+        try {
+          localStorage.removeItem(SHARED_SESSION_KEY);
+          sessionStorage.removeItem(PP_SESSION_KEY);
+        } catch {
+          // ignora erro de armazenamento local
+        }
+        showToast('Sessão encerrada com sucesso.', 'warning');
+      };
+
+      const handleExportBackup = () => {
+        const backupData = {
+          units, motives, medications, users, records, auditLogs,
+          exportedAt: new Date().toISOString()
+        };
+        const blob = new Blob([JSON.stringify(backupData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `backup_perdas_farmaceuticas_${new Date().toISOString().split('T')[0]}.json`;
+        a.click();
+        showToast('Backup exportado em arquivo JSON!');
+      };
+
+      useEffect(() => {
+        const restrictedTabs = ['deferment', 'medications', 'users', 'audit'];
+        if (currentUser && !hasFullLossPrivileges(currentUser) && restrictedTabs.includes(activeTab)) {
+          setActiveTab('dashboard');
+        }
+      }, [currentUser, activeTab]);
+
+      return (
+        <div className="min-h-screen bg-slate-100 text-slate-800 font-sans flex flex-col">
+          {toast && (
+            <div className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 text-xs font-bold text-white transition ${
+              toast.type === 'error' ? 'bg-rose-600' : toast.type === 'warning' ? 'bg-amber-600' : 'bg-emerald-600'
+            }`}>
+              <Icon name="alert-circle" />
+              <span>{toast.message}</span>
+            </div>
+          )}
+
+          <header className="bg-slate-900 text-white border-b border-slate-800 sticky top-0 z-40">
+            <div className="max-w-7xl mx-auto px-4 h-16 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-blue-600 rounded-xl"><Icon name="shield" className="w-5 h-5 text-white" /></div>
+                <div>
+                  <h1 className="text-sm font-bold tracking-tight">SISTEMA DE CONTROLE E AUDITORIA DE PERDAS FARMACÊUTICAS</h1>
+                  <p className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    {syncStatus}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={handleExportBackup}
+                  className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold text-slate-200 transition"
+                  title="Exportar Backup JSON"
+                >
+                  <Icon name="download" className="w-3.5 h-3.5" />
+                  <span>Backup</span>
+                </button>
+
+                {currentUser && (
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-800 rounded-xl border border-slate-700">
+                      <div className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center font-bold text-xs">
+                        {currentUser.nome_completo[0]}
+                      </div>
+                      <div className="text-left hidden md:block">
+                        <div className="text-xs font-bold leading-tight">{currentUser.nome_completo}</div>
+                        <div className="text-[9px] text-slate-400 leading-tight">{currentUser.perfil}</div>
+                      </div>
+                    </div>
+
+                    <button
+                      onClick={handleLogoff}
+                      className="flex items-center gap-1 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold transition shadow-md shadow-rose-600/20"
+                      title="Encerrar Sessão"
+                    >
+                      <Icon name="log-out" className="w-4 h-4" />
+                      <span className="hidden sm:inline">Logoff</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </header>
+
+          <nav className="bg-white border-b border-slate-200 shadow-sm">
+            <div className="max-w-7xl mx-auto px-4 flex items-center gap-1 overflow-x-auto py-2">
+              <button onClick={() => setActiveTab('dashboard')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'dashboard' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                <Icon name="activity" />
+                <span>Dashboard</span>
+              </button>
+
+              <button onClick={() => setActiveTab('new_loss')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'new_loss' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                <Icon name="plus-circle" />
+                <span>Registrar Perda</span>
+              </button>
+
+              {hasFullLossPrivileges(currentUser) && (
+                <button onClick={() => setActiveTab('deferment')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'deferment' ? 'bg-purple-50 text-purple-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                  <Icon name="shield-alert" />
+                  <span>Pendente de Baixa Tasy</span>
+                  {(records || []).filter(r => r.status === 'PENDENTE_BAIXA').length > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-white text-[10px]">
+                      {(records || []).filter(r => r.status === 'PENDENTE_BAIXA').length}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              <button onClick={() => setActiveTab('records')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'records' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                <Icon name="file-text" />
+                <span>Histórico</span>
+              </button>
+
+              {hasFullLossPrivileges(currentUser) && (
+                <button onClick={() => setActiveTab('medications')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'medications' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                  <Icon name="package" />
+                  <span>Medicamentos & Motivos</span>
+                </button>
+              )}
+
+              {hasFullLossPrivileges(currentUser) && (
+                <button onClick={() => setActiveTab('users')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'users' ? 'bg-blue-50 text-blue-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                  <Icon name="users" />
+                  <span>Equipe</span>
+                </button>
+              )}
+
+              {hasFullLossPrivileges(currentUser) && (
+                <button onClick={() => setActiveTab('audit')} className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 ${activeTab === 'audit' ? 'bg-emerald-50 text-emerald-700' : 'text-slate-600 hover:bg-slate-50'}`}>
+                  <Icon name="history" />
+                  <span>Auditoria</span>
+                </button>
+              )}
+            </div>
+          </nav>
+
+          <main className="flex-1 max-w-7xl w-full mx-auto p-4 md:p-6">
+            {activeTab === 'dashboard' && <DashboardModule records={records} medications={medications} units={units} onRefreshData={loadDataFromCloud} />}
+            {activeTab === 'new_loss' && <LossRegistrationWizard medications={medications} units={units} motives={motives} currentUser={currentUser} onComplete={handleRecordBatchComplete} showToast={showToast} />}
+            {activeTab === 'deferment' && hasFullLossPrivileges(currentUser) && <DefermentQueueModule records={records} medications={medications} units={units} users={users} currentUser={currentUser} initialUnitId={launchIntent.unitId} onBatchApprove={handleBatchApprove} onReject={handleRejectRecord} showToast={showToast} openLoginModal={() => setShowUserModal(true)} />}
+            {activeTab === 'records' && <RecordsListModule records={records} medications={medications} units={units} users={users} currentUser={currentUser} onDeleteRecord={handleDeleteRecord} />}
+            {activeTab === 'medications' && hasFullLossPrivileges(currentUser) && <MedicationManagementModule medications={medications} motives={motives} onAddMedication={handleAddMedication} onEditMedication={handleEditMedication} onImportMedications={handleImportMedications} onDeleteMedication={handleDeleteMedication} onAddMotive={handleAddMotive} onEditMotive={handleEditMotive} onDeleteMotive={handleDeleteMotive} currentUser={currentUser} showToast={showToast} />}
+            {activeTab === 'users' && hasFullLossPrivileges(currentUser) && <UserManagementModule users={users} onAddUser={handleAddUser} onResetPassword={handleResetPassword} onDeleteUser={handleDeleteUser} currentUser={currentUser} showToast={showToast} />}
+            {activeTab === 'audit' && hasFullLossPrivileges(currentUser) && <AuditLogModule auditLogs={auditLogs} currentUser={currentUser} onResetAudit={handleResetAudit} />}
+          </main>
+
+          {showUserModal && (
+            <UserSwitchModal
+              users={users}
+              currentUser={currentUser}
+              onLoginSuccess={(u) => { setCurrentUser(u); setShowUserModal(false); showToast(`Autenticado como ${u.nome_completo}`); }}
+              onPasswordResetComplete={handlePasswordResetComplete}
+              onLogout={handleLogoff}
+              onClose={() => { if (currentUser) setShowUserModal(false); }}
+              showToast={showToast}
+            />
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.render(<App />, document.getElementById('root'));
+  </script>
+</body>
+</html>

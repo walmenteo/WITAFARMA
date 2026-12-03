@@ -1,0 +1,8 @@
+export const defaultSections = [
+  { id: 'psico-geral', scope: 'surgery', title: 'Kit Psico Geral', fields: [{ id: 'armario', label: 'Armário', type: 'number', requiredByShift: { diurno: true, noturno: false } }, { id: 'sala', label: 'Sala', type: 'number', requiredByShift: { diurno: true, noturno: false } }] },
+  { id: 'psico-cardiaco', scope: 'surgery', title: 'Kit Psico Cardíaco', fields: [{ id: 'armario', label: 'Armário', type: 'number', requiredByShift: { diurno: true, noturno: false } }, { id: 'sala', label: 'Sala', type: 'number', requiredByShift: { diurno: true, noturno: false } }] },
+  { id: 'psico-tx', scope: 'surgery', title: 'Kit Psico TX', fields: [{ id: 'armario', label: 'Armário', type: 'number', requiredByShift: { diurno: true, noturno: false } }, { id: 'sala', label: 'Sala', type: 'number', requiredByShift: { diurno: true, noturno: false } }] },
+  { id: 'tirofibana', scope: 'surgery', title: 'Tirofibana', alertOnZero: true, alertOnDivergence: true, fields: [{ id: 'armario', label: 'Sistema', type: 'number' }, { id: 'prateleira', label: 'Físico', type: 'number' }] },
+  ...['Misoprostol','Alteplase 20','Alteplase 50','CuraSurf 1,5','CuraSurf 3'].map((title, i) => ({ id: `item-${i}`, scope: 'surgery', title, alertOnZero: true, alertOnDivergence: true, fields: [{ id: 'fisico', label: 'Físico', type: 'number' }, { id: 'sistema', label: 'Sistema', type: 'number' }] }))
+];
+export const defaultQuestionGroups = [{ id: 'soro', scope: 'surgery', title: 'O soro foi reposto?', type: 'choice', options: ['Sim','Não','Não se aplica'], requiredByShift: { diurno: false, noturno: false } }];
