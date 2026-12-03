@@ -448,6 +448,7 @@ export default function App() {
   const [auditEvents, setAuditEvents] = useState(() => read('pp_audit_v1', []));
   const [pendingLossCounts, setPendingLossCounts] = useState({ surgery: 0, central: 0, total: 0 });
   const [lossCountsFresh, setLossCountsFresh] = useState(false);
+  const [lossCountsChecked, setLossCountsChecked] = useState(false);
   const [lossTabNotice, setLossTabNotice] = useState('');
   const [cloudConnected, setCloudConnected] = useState(false);
   const [cloudLabel, setCloudLabel] = useState('Conectando Supabase...');
@@ -521,6 +522,7 @@ export default function App() {
     if (!lossBookSupabase) {
       if (requestId === lossRefreshRequestRef.current) {
         setLossCountsFresh(false);
+        setLossCountsChecked(true);
       }
       return null;
     }
@@ -559,12 +561,14 @@ export default function App() {
       save(KEYS.lossState, payload);
       setPendingLossCounts(counts);
       setLossCountsFresh(true);
+      setLossCountsChecked(true);
       return counts;
     } catch (error) {
       // Só a consulta mais recente pode alterar o estado de sincronização.
       if (requestId === lossRefreshRequestRef.current) {
         console.warn('Não foi possível atualizar o aviso de perdas:', error);
         setLossCountsFresh(false);
+        setLossCountsChecked(true);
       }
       return null;
     }
@@ -2197,7 +2201,7 @@ function Dashboard({
           </button>
         </section>
       )}
-      {pharmacist && !pendingLossCountsFresh && (
+      {pharmacist && lossCountsChecked && !pendingLossCountsFresh && (
         <section
           className="incoming-message-banner"
           role="status"
