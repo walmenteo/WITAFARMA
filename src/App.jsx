@@ -2126,6 +2126,8 @@ function Dashboard({
     label: u.label,
     alerts: alerts.filter(a => a.unit === u.value)
   }));
+  const centralLabel = unitLabel('central');
+  const surgeryLabel = 'Farmácia CCO';
 
   const firstUnread = unreadThreads[0];
   const firstUnreadAuthor = firstUnread
