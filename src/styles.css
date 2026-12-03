@@ -1171,7 +1171,7 @@ tr:last-child td {
 
 .settings-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 17px;
   align-items: start;
 }
