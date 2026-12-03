@@ -700,11 +700,19 @@ export default function App() {
         }
       })();
 
-      const opened = window.open(targetUrl, 'caderno_de_perdas_tab', 'noopener,noreferrer');
+      const opened = window.open(targetUrl, 'caderno_de_perdas_tab');
       if (!opened) {
         setLossTabNotice(
           'O navegador bloqueou a abertura da nova aba do Caderno de Perdas. Permita pop-ups para este site ou abra o link diretamente.'
         );
+      } else {
+        // A abertura precisa retornar a referência para detectar bloqueio real.
+        // Depois disso, removemos a referência opener para evitar acesso à aba principal.
+        try {
+          opened.opener = null;
+        } catch {
+          // A aba já pode ter sido isolada pelo navegador.
+        }
       }
     },
     [current, session]
