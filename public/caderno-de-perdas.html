@@ -2210,13 +2210,24 @@
         try {
           setSyncStatus('Carregando da Nuvem...');
 
-          const { data, error } = await supabaseClient.from('app_state').select('*').eq('id', 1).single();
-          
+          const { data, error } = await supabaseClient
+            .from('app_state')
+            .select('payload, updated_at')
+            .eq('id', 1)
+            .maybeSingle();
+
+          // Não declarar sincronização concluída quando o Supabase retornar erro
+          // ou quando o estado não contiver a lista de perdas esperada.
+          if (error) throw error;
+          if (!data?.payload || !Array.isArray(data.payload.records)) {
+            throw new Error('O Supabase não retornou uma lista válida de perdas.');
+          }
+
           let mergedUsersList = [...INITIAL_USERS];
           if (data && data.payload) {
-            if (data.payload.records) setRecords(data.payload.records);
-            if (data.payload.auditLogs) setAuditLogs(data.payload.auditLogs);
-            if (data.payload.motives) setMotives(data.payload.motives);
+            setRecords(data.payload.records);
+            if (Array.isArray(data.payload.auditLogs)) setAuditLogs(data.payload.auditLogs);
+            if (Array.isArray(data.payload.motives)) setMotives(data.payload.motives);
 
             if (data.payload.users && data.payload.users.length > 0) {
               const cloudUsers = data.payload.users;
