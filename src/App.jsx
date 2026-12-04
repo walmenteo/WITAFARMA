@@ -48,6 +48,12 @@ import {
 import './styles.css';
 
 const APP_NAME = 'WitaFarma';
+
+const defaultUiPreferences = { navigation: 'side', summaryFontSize: 14 };
+const normalizeUiPreferences = value => ({
+  navigation: value?.navigation === 'top' ? 'top' : 'side',
+  summaryFontSize: Math.min(22, Math.max(12, Number(value?.summaryFontSize) || 14))
+});
 const APP_SUBTITLE = 'Farmácia Hospitalar';
 
 const KEYS = {
@@ -444,6 +450,7 @@ export default function App() {
       return null;
     }
   });
+  const [uiPreferences, setUiPreferences] = useState(() => normalizeUiPreferences(read('pp_ui_preferences_' + (session?.userId || 'guest'), defaultUiPreferences)));
   const [dismissedAlerts, setDismissedAlerts] = useState(() => read('pp_alert_dismissals_v1', {}));
   const [auditEvents, setAuditEvents] = useState(() => read('pp_audit_v1', []));
   const [pendingLossCounts, setPendingLossCounts] = useState({ surgery: 0, central: 0, total: 0 });
@@ -487,6 +494,28 @@ export default function App() {
   const current = users.find(u => u.id === session?.userId && u.active);
   const admin = current?.role === 'admin';
   const pharmacist = admin || current?.role === 'pharmacist' || current?.role === 'farmaceutico';
+
+  useEffect(() => {
+    if (!current?.id) return;
+    const localPreferences = read('pp_ui_preferences_' + current.id, null);
+    const next = normalizeUiPreferences(current.uiPreferences || localPreferences || defaultUiPreferences);
+    setUiPreferences(next);
+    save('pp_ui_preferences_' + current.id, next);
+  }, [current?.id, current?.uiPreferences]);
+
+  const updateUiPreferences = patch => {
+    const next = normalizeUiPreferences({ ...uiPreferences, ...patch });
+    setUiPreferences(next);
+    if (!current?.id) return;
+    save('pp_ui_preferences_' + current.id, next);
+    const updatedUser = { ...current, uiPreferences: next };
+    setUsers(previous => previous.map(user => user.id === current.id ? updatedUser : user));
+    if (hydratedRef.current) {
+      upsertItem('pp_users', updatedUser).catch(error => {
+        console.warn('Não foi possível sincronizar as preferências de interface:', error?.message || error);
+      });
+    }
+  };
 
   useEffect(() => {
     if (session && current) {
@@ -1197,7 +1226,7 @@ export default function App() {
   }
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${uiPreferences.navigation === "top" ? "nav-top" : "nav-side"}`}>
       <aside className={`sidebar ${mobile ? 'open' : ''}`}>
         <div className="brand">
           <div className="brand-mark">
@@ -1330,6 +1359,14 @@ export default function App() {
             <span className="prototype-pill">
               {cloudConnected ? 'SUPABASE CONECTADO' : 'AMBIENTE DE TESTE'}
             </span>
+            <button
+              className="btn secondary layout-switch"
+              title="Alternar posição do menu"
+              onClick={() => updateUiPreferences({ navigation: uiPreferences.navigation === 'top' ? 'side' : 'top' })}
+            >
+              <Menu size={14} />
+              {uiPreferences.navigation === 'top' ? 'Menu lateral' : 'Menu superior'}
+            </button>
             <div className="avatar">{(current.name || 'U').slice(0, 1).toUpperCase()}</div>
             <span className="top-user">{current.name}</span>
             <button
@@ -1472,6 +1509,8 @@ export default function App() {
             <Detail
               record={unitRecords.find(r => r.id === selected.id) || selected}
               current={current}
+              uiPreferences={uiPreferences}
+              onUiPreferenceChange={updateUiPreferences}
               sections={sections}
               questions={questions}
               onBack={() => nav('history')}
@@ -3700,8 +3739,8 @@ function getStockAlerts(records, sections) {
   return alerts.sort((a, b) => b.recordId.localeCompare(a.recordId)).slice(0, 50);
 }
 
-function SummaryText({ text }) {
-  return <pre className="summary-text">{text}</pre>;
+function SummaryText({ text, fontSize = 14 }) {
+  return <pre className="summary-text" style={{ fontSize: String(fontSize) + 'px' }}>{text}</pre>;
 }
 
 function CommentList({
@@ -3756,7 +3795,7 @@ function CommentList({
   );
 }
 
-function Detail({ record, current, sections, questions, onBack, onUpdate, onContinue }) {
+function Detail({ record, current, sections, questions, onBack, onUpdate, onContinue, uiPreferences = defaultUiPreferences, onUiPreferenceChange }) {
   const [comment, setComment] = useState('');
   const [editingCommentId, setEditingCommentId] = useState(null);
   const [isAddendum, setIsAddendum] = useState(false);
@@ -3868,7 +3907,24 @@ function Detail({ record, current, sections, questions, onBack, onUpdate, onCont
               </h2>
               <p>Registro organizado para leitura do próximo plantão.</p>
             </div>
-            <div className="action-group">
+            <div className="action-group summary-heading-actions">
+              <div className="summary-font-controls" aria-label="Ajustar tamanho do texto">
+                <button
+                  type="button"
+                  title="Diminuir letra"
+                  aria-label="Diminuir letra"
+                  disabled={(uiPreferences.summaryFontSize || 14) <= 12}
+                  onClick={() => onUiPreferenceChange?.({ summaryFontSize: (uiPreferences.summaryFontSize || 14) - 1 })}
+                >A−</button>
+                <span>{uiPreferences.summaryFontSize || 14}px</span>
+                <button
+                  type="button"
+                  title="Aumentar letra"
+                  aria-label="Aumentar letra"
+                  disabled={(uiPreferences.summaryFontSize || 14) >= 22}
+                  onClick={() => onUiPreferenceChange?.({ summaryFontSize: (uiPreferences.summaryFontSize || 14) + 1 })}
+                >A+</button>
+              </div>
               <button
                 className="icon-action"
                 title="Copiar resumo"
@@ -3881,7 +3937,7 @@ function Detail({ record, current, sections, questions, onBack, onUpdate, onCont
               </button>
             </div>
           </div>
-          <SummaryText text={summary} />
+          <SummaryText text={summary} fontSize={uiPreferences.summaryFontSize || 14} />
 
           {!isReceived ? (
             <div className="comment-editor">
