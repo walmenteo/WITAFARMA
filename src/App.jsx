@@ -463,6 +463,7 @@ export default function App() {
   const [composerKind, setComposerKind] = useState('standard');
   const [selected, setSelected] = useState(null);
   const [mobile, setMobile] = useState(false);
+  const [openNavGroup, setOpenNavGroup] = useState('operation');
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
@@ -801,6 +802,7 @@ export default function App() {
     setComposerKind(kind);
     setPage(p);
     setSelected(null);
+    setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : 'operation');
     setMobile(false);
   };
 
@@ -1240,82 +1242,63 @@ export default function App() {
             <X />
           </button>
         </div>
-        <div className="nav-label">OPERAÇÃO</div>
-        <nav>
-          <NavItem
-            icon={<Activity />}
-            label="Visão geral"
-            active={page === 'dashboard'}
-            onClick={() => nav('dashboard')}
-          />
-          <NavItem
-            icon={<Plus />}
-            label="Passagem de Plantão"
-            active={page === 'new' && composerKind === 'standard'}
-            onClick={() => nav('new', 'standard')}
-          />
+        <nav className="primary-navigation" aria-label="Navegação principal">
+          <div className="nav-group">
+            <button
+              type="button"
+              className={`nav-group-toggle ${openNavGroup === 'operation' ? 'expanded' : ''} ${['dashboard','new','drafts','edit','inbox','history','messages'].includes(page) ? 'section-active' : ''}`}
+              aria-expanded={openNavGroup === 'operation'}
+              onClick={() => setOpenNavGroup(value => value === 'operation' ? '' : 'operation')}
+            >
+              <Activity size={17} />
+              <span>Operação</span>
+              <ChevronDown className="nav-group-chevron" size={16} />
+            </button>
+            {openNavGroup === 'operation' && (
+              <div className="nav-submenu">
+                <NavItem icon={<Activity />} label="Visão geral" active={page === 'dashboard'} onClick={() => nav('dashboard')} />
+                <NavItem
+                  icon={<Plus />}
+                  label="Passagem de Plantão"
+                  active={['new','drafts','edit','inbox','history'].includes(page)}
+                  onClick={() => setOpenNavGroup('passage')}
+                />
+                {openNavGroup === 'passage' && (
+                  <div className="nav-nested">
+                    <NavItem icon={<Plus />} label="Passagem do Auxiliar" active={page === 'new' && composerKind === 'standard'} onClick={() => nav('new', 'standard')} />
+                    {pharmacist && <NavItem icon={<ShieldCheck />} label="Passagem do Farmacêutico" active={page === 'new' && composerKind === 'pharmacist'} onClick={() => nav('new', 'pharmacist')} />}
+                    <NavItem icon={<ClipboardCheck />} label="Continuar passagem" active={page === 'drafts' || page === 'edit'} onClick={() => nav('drafts')} />
+                    <NavItem icon={<CheckCircle2 />} label="Receber plantão" active={page === 'inbox'} onClick={() => nav('inbox')} />
+                    <NavItem icon={<History />} label="Histórico" active={page === 'history'} onClick={() => nav('history')} />
+                  </div>
+                )}
+                <NavItem icon={<MessageSquare />} label={unreadMessages ? `Mensagens (${unreadMessages})` : 'Mensagens'} active={page === 'messages'} onClick={() => nav('messages')} />
+                <NavItem icon={<Package />} label="Caderno de Perdas" active={false} onClick={() => nav('losses')} />
+                {pharmacist && <NavItem icon={<ClipboardCheck />} label="Iniciar Auditoria" active={page === 'iniciar-auditoria'} onClick={() => nav('iniciar-auditoria')} />}
+              </div>
+            )}
+          </div>
           {pharmacist && (
-            <NavItem
-              icon={<ShieldCheck />}
-              label="Nova Passagem de Plantão Farmacêutica"
-              active={page === 'new' && composerKind === 'pharmacist'}
-              onClick={() => nav('new', 'pharmacist')}
-            />
-          )}
-          <NavItem
-            icon={<ClipboardCheck />}
-            label="Continuar passagem de plantão"
-            active={page === 'drafts' || page === 'edit'}
-            onClick={() => nav('drafts')}
-          />
-          <NavItem
-            icon={<CheckCircle2 />}
-            label="Receber plantão"
-            active={page === 'inbox'}
-            onClick={() => nav('inbox')}
-          />
-          <NavItem
-            icon={<History />}
-            label="Histórico"
-            active={page === 'history'}
-            onClick={() => nav('history')}
-          />
-          <NavItem
-            icon={<MessageSquare />}
-            label={unreadMessages ? `Mensagens (${unreadMessages})` : 'Mensagens'}
-            active={page === 'messages'}
-            onClick={() => nav('messages')}
-          />
-          <NavItem
-            icon={<Package />}
-            label="Caderno de Perdas"
-            active={false}
-            onClick={() => nav('losses')}
-          />
-          {pharmacist && (
-            <>
-              <div className="nav-label spaced">GESTÃO</div>
-              <NavItem icon={<ClipboardList />} label="Auditoria Farmacêutica" active={page === 'auditoria-farmaceutica'} onClick={() => nav('auditoria-farmaceutica')} />
-              <NavItem icon={<ClipboardCheck />} label="Iniciar auditoria" active={page === 'iniciar-auditoria'} onClick={() => nav('iniciar-auditoria')} />
-              <NavItem
-                icon={<ShieldCheck />}
-                label="Auditoria"
-                active={page === 'audit'}
-                onClick={() => nav('audit')}
-              />
-              <NavItem
-                icon={<Settings2 />}
-                label="Gestão de perguntas"
-                active={page === 'settings'}
-                onClick={() => nav('settings')}
-              />
-              <NavItem
-                icon={<Users />}
-                label="Usuários e acessos"
-                active={page === 'users'}
-                onClick={() => nav('users')}
-              />
-            </>
+            <div className="nav-group">
+              <button
+                type="button"
+                className={`nav-group-toggle ${openNavGroup === 'management' ? 'expanded' : ''} ${['auditoria-farmaceutica','audit','settings','users'].includes(page) ? 'section-active' : ''}`}
+                aria-expanded={openNavGroup === 'management'}
+                onClick={() => setOpenNavGroup(value => value === 'management' ? '' : 'management')}
+              >
+                <Settings2 size={17} />
+                <span>Gestão</span>
+                <ChevronDown className="nav-group-chevron" size={16} />
+              </button>
+              {openNavGroup === 'management' && (
+                <div className="nav-submenu">
+                  <NavItem icon={<ClipboardList />} label="Auditoria Farmacêutica" active={page === 'auditoria-farmaceutica'} onClick={() => nav('auditoria-farmaceutica')} />
+                  <NavItem icon={<ShieldCheck />} label="Auditoria" active={page === 'audit'} onClick={() => nav('audit')} />
+                  <NavItem icon={<Settings2 />} label="Gestão de perguntas" active={page === 'settings'} onClick={() => nav('settings')} />
+                  <NavItem icon={<Users />} label="Usuários e acessos" active={page === 'users'} onClick={() => nav('users')} />
+                </div>
+              )}
+            </div>
           )}
         </nav>
         <div className="sidebar-bottom">
