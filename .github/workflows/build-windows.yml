@@ -1,8 +1,11 @@
-name: Build WITAFARMA Windows
+name: Validar build web do WITAFARMA
+
 on:
   push:
     branches:
-      - review/correcoes-seguranca-sincronizacao
+      - feature/auditoria-farmaceutica
+  pull_request:
+    branches:
       - feature/auditoria-farmaceutica
   workflow_dispatch:
 
@@ -10,24 +13,21 @@ permissions:
   contents: read
 
 jobs:
-  windows-portable:
-    runs-on: windows-latest
+  build-web:
+    runs-on: ubuntu-latest
     steps:
       - name: Baixar código
         uses: actions/checkout@v4
-      - name: Configurar Node
+      - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - name: Instalar dependências
-        run: npm install
-      - name: Gerar executável portátil
-        run: npm run dist:win
-      - name: Publicar executável
-        uses: actions/upload-artifact@v4
-        with:
-          name: WITAFARMA-Windows-portatil
-          path: release/*.exe
-          if-no-files-found: error
-          retention-days: 14
+        run: npm install --no-audit --no-fund
+      - name: Gerar versão web
+        run: npm run build
+      - name: Conferir arquivos publicados
+        run: |
+          test -f dist/index.html
+          test -f dist/_redirects
