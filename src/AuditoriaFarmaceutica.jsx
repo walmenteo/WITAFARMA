@@ -95,6 +95,9 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
  const selectedAssets=data.assets.filter(x=>selectedMods.includes(x.modalityId)&&x.active!==false);
  const doneIds=new Set(monthAudits.map(x=>x.assetId));
 
+
+
+ const totals=useMemo(()=>({done:monthAudits.length,approved:monthAudits.filter(x=>x.conclusion==='Aprovado').length,remarks:monthAudits.filter(x=>x.conclusion==='Aprovado com ressalvas').length,rejected:monthAudits.filter(x=>x.conclusion==='Reprovado').length,conforming:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>a.value==='C').length,0),nc:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>a.value==='NC').length,0),blank:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>!a.value).length,0)}),[monthAudits]);
  const auditedAssetIds=new Set(monthAudits.map(a=>a.assetId).filter(Boolean));
  const completedAssets=selectedAssets.filter(a=>auditedAssetIds.has(a.id));
  const pendingAssets=selectedAssets.filter(a=>!auditedAssetIds.has(a.id));
@@ -124,7 +127,6 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
   return [...map.values()].sort((a,b)=>b.count-a.count);
  },[monthAudits]);
 
- const totals=useMemo(()=>({done:monthAudits.length,approved:monthAudits.filter(x=>x.conclusion==='Aprovado').length,remarks:monthAudits.filter(x=>x.conclusion==='Aprovado com ressalvas').length,rejected:monthAudits.filter(x=>x.conclusion==='Reprovado').length,conforming:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>a.value==='C').length,0),nc:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>a.value==='NC').length,0),blank:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>!a.value).length,0)}),[monthAudits]);
  const setPart=patch=>setData(old=>({...old,...patch}));
  const createMod=()=>{if(!modName.trim())return;const id=uid();setPart({modalities:[...data.modalities,{id,name:modName.trim(),description:modDesc.trim(),active:true}],questions:{...data.questions,[id]:[]}});setActiveId(id);setModName('');setModDesc('');setEditMod(null)};
  const saveMod=()=>{if(editMod==='new')createMod();else{setPart({modalities:data.modalities.map(x=>x.id===editMod?{...x,name:modName.trim(),description:modDesc.trim()}:x)});setEditMod(null)}};
