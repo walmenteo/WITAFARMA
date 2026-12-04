@@ -464,6 +464,7 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [mobile, setMobile] = useState(false);
   const [openNavGroup, setOpenNavGroup] = useState('operation');
+  const [passageMenuOpen, setPassageMenuOpen] = useState(false);
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
@@ -803,6 +804,7 @@ export default function App() {
     setPage(p);
     setSelected(null);
     setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : 'operation');
+    if (['new', 'drafts', 'edit', 'inbox', 'history'].includes(p)) setPassageMenuOpen(true);
     setMobile(false);
   };
 
@@ -1261,9 +1263,9 @@ export default function App() {
                   icon={<Plus />}
                   label="Passagem de Plantão"
                   active={['new','drafts','edit','inbox','history'].includes(page)}
-                  onClick={() => setOpenNavGroup('passage')}
+                  onClick={() => setPassageMenuOpen(value => !value)}
                 />
-                {openNavGroup === 'passage' && (
+                {passageMenuOpen && (
                   <div className="nav-nested">
                     <NavItem icon={<Plus />} label="Passagem do Auxiliar" active={page === 'new' && composerKind === 'standard'} onClick={() => nav('new', 'standard')} />
                     {pharmacist && <NavItem icon={<ShieldCheck />} label="Passagem do Farmacêutico" active={page === 'new' && composerKind === 'pharmacist'} onClick={() => nav('new', 'pharmacist')} />}
