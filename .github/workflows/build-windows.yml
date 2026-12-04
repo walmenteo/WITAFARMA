@@ -1,10 +1,7 @@
-name: Validar build web do WITAFARMA
+name: Gerar pacote manual do WITAFARMA para Cloudflare Pages
 
 on:
   push:
-    branches:
-      - feature/auditoria-farmaceutica
-  pull_request:
     branches:
       - feature/auditoria-farmaceutica
   workflow_dispatch:
@@ -31,3 +28,12 @@ jobs:
         run: |
           test -f dist/index.html
           test -f dist/_redirects
+      - name: Preparar ZIP para upload manual no Cloudflare
+        run: cd dist && zip -r ../WITAFARMA-CLOUDFLARE.zip .
+      - name: Disponibilizar pacote para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: WITAFARMA-CLOUDFLARE
+          path: WITAFARMA-CLOUDFLARE.zip
+          if-no-files-found: error
+          retention-days: 30
