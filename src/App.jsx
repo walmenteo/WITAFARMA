@@ -1,5 +1,4 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { createClient } from '@supabase/supabase-js';
 import {
   Activity,
   Plus,
@@ -15,6 +14,7 @@ import {
   Printer,
   Trash2,
   ChevronRight,
+  ChevronDown,
   FileText,
   PackageCheck,
   Eye,
@@ -38,6 +38,7 @@ import {
 import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
+  supabase,
   fetchCollection,
   upsertItem,
   replaceCollection,
@@ -74,20 +75,7 @@ const KEYS = {
 const LOSS_BOOK_URL = 'https://rljupoyigwqdwtjbqusu.supabase.co';
 const LOSS_BOOK_KEY = 'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L';
 
-const lossBookSupabase = (() => {
-  try {
-    // Evita que uma resposta HTTP armazenada em cache seja reutilizada
-    // na consulta periódica do contador de perdas.
-    return createClient(LOSS_BOOK_URL, LOSS_BOOK_KEY, {
-      global: {
-        fetch: (input, init = {}) =>
-          fetch(input, { ...init, cache: 'no-store' })
-      }
-    });
-  } catch {
-    return null;
-  }
-})();
+const lossBookSupabase = supabase;
 
 const UNIVERSAL_RESET_PASSWORD = 'Farmacia@123';
 const today = () => new Date().toLocaleDateString('en-CA');
