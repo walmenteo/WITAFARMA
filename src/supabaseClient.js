@@ -13,7 +13,12 @@ const supabaseKey =
   env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
   'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L';
 
-export const supabase = createClient(supabaseUrl, supabaseKey);
+export const supabase = createClient(supabaseUrl, supabaseKey, {
+  global: {
+    fetch: (input, init = {}) =>
+      fetch(input, { ...init, cache: 'no-store' })
+  }
+});
 
 export async function fetchCollection(table) {
   const { data, error } = await supabase.from(table).select('id, data, updated_at');
