@@ -27,8 +27,7 @@ create unique index if not exists validity_lots_active_identity_uidx
 on public.validity_lots (
   pharmacy,
   lower(btrim(product_name)),
-  lower(btrim(batch_number)),
-  expiry_date
+  lower(btrim(batch_number))
 )
 where status = 'active';
 
@@ -153,13 +152,14 @@ begin
     and pharmacy = p_pharmacy
     and lower(btrim(product_name)) = lower(btrim(p_product_name))
     and lower(btrim(batch_number)) = lower(btrim(p_batch_number))
-    and expiry_date = p_expiry_date
   limit 1
   for update;
 
   if found then
     return jsonb_build_object(
       'duplicate', true,
+      'expiry_mismatch', v_lot.expiry_date <> p_expiry_date,
+      'existing_expiry_date', v_lot.expiry_date,
       'lot_id', v_lot.id,
       'current_quantity', v_lot.current_quantity,
       'unit_label', v_lot.unit_label
