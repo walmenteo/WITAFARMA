@@ -155,6 +155,9 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
         if (data.expiry_mismatch) {
           throw new Error(`Este medicamento e lote já estão cadastrados com validade ${localDate(data.existing_expiry_date)}. Confira a embalagem; não somamos quantidades com validade divergente.`);
         }
+        if (String(data.unit_label || '').toLowerCase() !== String(unitLabel).toLowerCase()) {
+          throw new Error(`Este lote já está cadastrado em ${data.unit_label}. Confira a unidade de contagem antes de somar quantidades.`);
+        }
         const confirmAdd = window.confirm(
           `Este lote já está cadastrado com ${numberValue(data.current_quantity)} ${data.unit_label}. Deseja adicionar ${numberValue(form.quantity)} ${unitLabel} ao mesmo lote? A adição ficará identificada no seu nome.`
         );
@@ -368,7 +371,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
               {movements.filter(item => {
                 const lot = item.validity_lots || {};
                 const term = search.toLowerCase();
-                return !term || [lot.product_name, lot.batch_number, item.actor_name].some(value => String(value || '').toLowerCase().includes(term));
+                return (isPharmacist || lot.pharmacy === activeUnit) && (!term || [lot.product_name, lot.batch_number, item.actor_name].some(value => String(value || '').toLowerCase().includes(term)));
               }).map(item => <tr key={item.id}><td>{new Date(item.created_at).toLocaleString('pt-BR')}</td><td><b>{item.validity_lots?.product_name || '—'}</b><small className="table-subline">{item.validity_lots?.batch_number || 'Lote indisponível'}</small></td><td>{pharmacyName(item.validity_lots?.pharmacy)}</td><td>{item.movement_type === 'initial' ? 'Cadastro inicial' : item.movement_type === 'addition' ? 'Adição' : 'Retirada'}</td><td>{item.movement_type === 'withdrawal' ? '−' : '+'}{numberValue(item.quantity)} {item.validity_lots?.unit_label || ''}</td><td>{item.actor_name}</td><td>{item.reason || item.notes || '—'}</td></tr>)}
             </tbody></table></div>
           )}
