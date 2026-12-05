@@ -2764,3 +2764,5 @@ tr:last-child td {
   .validity-form-footer { align-items:flex-start; flex-direction:column; }
   .validity-home-alert-actions { align-self:flex-end; }
 }
+
+.app-shell.nav-top .primary-navigation { flex-wrap: wrap; }
