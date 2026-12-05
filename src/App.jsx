@@ -36,7 +36,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
-import ValidityManagement from './ValidityManagement';
+import ValidityManagement, { ValidityAlertsPanel } from './ValidityManagement';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
   supabase,
@@ -1430,6 +1430,11 @@ export default function App() {
                 setPage('edit');
               }}
               onOpen={open}
+            />
+            <ValidityAlertsPanel
+              currentUser={current}
+              activeUnit={session.unit}
+              onOpenModule={() => nav('validity')}
             />
           )}
           {(page === 'new' || page === 'edit') && (
