@@ -148,7 +148,7 @@ begin
     raise exception 'Nao foi possivel identificar o responsavel.';
   end if;
 
-  v_lock_key := concat_ws('|', p_pharmacy, lower(btrim(p_product_name)), lower(btrim(p_batch_number)), p_expiry_date::text);
+  v_lock_key := concat_ws('|', p_pharmacy, lower(btrim(p_product_name)), lower(btrim(p_batch_number)));
   perform pg_advisory_xact_lock(hashtextextended(v_lock_key, 0));
 
   select * into v_lot
