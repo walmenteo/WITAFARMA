@@ -67,6 +67,7 @@ on conflict (id) do nothing;
 create table if not exists public.validity_alert_dismissals (
   user_id text not null,
   lot_id uuid not null references public.validity_lots(id) on delete cascade,
+  dismissed_level text not null default 'green' check (dismissed_level in ('green', 'yellow', 'orange')),
   dismissed_at timestamptz not null default now(),
   primary key (user_id, lot_id)
 );
@@ -82,7 +83,7 @@ revoke all on public.validity_alert_settings from anon, authenticated;
 grant select on public.validity_lots to anon, authenticated;
 grant select on public.validity_movements to anon, authenticated;
 grant select on public.validity_alert_settings to anon, authenticated;
-grant select, insert, delete on public.validity_alert_dismissals to anon, authenticated;
+grant select, insert, update, delete on public.validity_alert_dismissals to anon, authenticated;
 
 drop policy if exists validity_lots_read on public.validity_lots;
 create policy validity_lots_read on public.validity_lots
@@ -107,6 +108,10 @@ for insert to anon, authenticated with check (true);
 drop policy if exists validity_dismissals_delete on public.validity_alert_dismissals;
 create policy validity_dismissals_delete on public.validity_alert_dismissals
 for delete to anon, authenticated using (true);
+
+drop policy if exists validity_dismissals_update on public.validity_alert_dismissals;
+create policy validity_dismissals_update on public.validity_alert_dismissals
+for update to anon, authenticated using (true) with check (true);
 
 -- Cria um lote. Se ja existir o mesmo produto + lote + validade na mesma
 -- farmacia, retorna o registro existente sem somar quantidade automaticamente.
