@@ -36,6 +36,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
+import ValidityManagement from './ValidityManagement';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
   supabase,
@@ -783,7 +784,7 @@ export default function App() {
       setMobile(false);
       return;
     }
-    if ((p === 'settings' || p === 'users' || p === 'audit' || p === 'auditoria-farmaceutica') && !pharmacist) {
+    if ((p === 'settings' || p === 'users' || p === 'audit' || p === 'auditoria-farmaceutica' || p === 'validity-settings') && !pharmacist) {
       setPage('dashboard');
       setSelected(null);
       setMobile(false);
@@ -796,7 +797,7 @@ export default function App() {
       setOpenNavGroup('');
       setPassageMenuOpen(false);
     } else {
-      setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : 'operation');
+      setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : p.startsWith('validity') ? 'validity' : 'operation');
       if (['new', 'drafts', 'edit', 'inbox', 'history'].includes(p)) setPassageMenuOpen(true);
     }
     setMobile(false);
@@ -1274,6 +1275,26 @@ export default function App() {
               </div>
             )}
           </div>
+          <div className="nav-group">
+            <button
+              type="button"
+              className={`nav-group-toggle ${openNavGroup === 'validity' ? 'expanded' : ''} ${String(page).startsWith('validity') ? 'section-active' : ''}`}
+              aria-expanded={openNavGroup === 'validity'}
+              onClick={() => setOpenNavGroup(value => value === 'validity' ? '' : 'validity')}
+            >
+              <PackageCheck size={17} />
+              <span>Gestão de Validade</span>
+              <ChevronDown className="nav-group-chevron" size={16} />
+            </button>
+            {openNavGroup === 'validity' && (
+              <div className="nav-submenu">
+                <NavItem icon={<Activity />} label="Painel de validades" active={page === 'validity'} onClick={() => nav('validity')} />
+                <NavItem icon={<Plus />} label="Cadastrar lote" active={page === 'validity-register'} onClick={() => nav('validity-register')} />
+                <NavItem icon={<History />} label="Histórico de movimentações" active={page === 'validity-history'} onClick={() => nav('validity-history')} />
+                {pharmacist && <NavItem icon={<Settings2 />} label="Configurações de alertas" active={page === 'validity-settings'} onClick={() => nav('validity-settings')} />}
+              </div>
+            )}
+          </div>
           {pharmacist && (
             <div className="nav-group">
               <button
@@ -1502,6 +1523,14 @@ export default function App() {
               }}
             />
           )}
+          {String(page).startsWith('validity') && (
+            <ValidityManagement
+              currentUser={current}
+              activeUnit={session.unit}
+              view={page === 'validity-register' ? 'register' : page === 'validity-history' ? 'history' : page === 'validity-settings' ? 'settings' : 'dashboard'}
+              onNavigate={target => nav(target)}
+            />
+          )}
           {page === 'settings' && pharmacist && (
             <Settings
               sections={sections}
@@ -1561,7 +1590,11 @@ function pageTitle(p, kind = 'standard') {
       users: 'Usuários e acessos',
       audit: 'Auditoria',
       'auditoria-farmaceutica': 'Auditoria Farmacêutica',
-      'iniciar-auditoria': 'Iniciar auditoria'
+      'iniciar-auditoria': 'Iniciar auditoria',
+      validity: 'Painel de validades',
+      'validity-register': 'Cadastrar lote',
+      'validity-history': 'Histórico de movimentações',
+      'validity-settings': 'Configurações de alertas'
     }[p] || 'Sistema'
   );
 }
