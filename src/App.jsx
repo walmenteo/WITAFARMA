@@ -774,6 +774,7 @@ export default function App() {
         tab: 'registrar',
         focusCode: 'registrar'
       });
+      if (uiPreferences.navigation === 'top') setOpenNavGroup('');
       return;
     }
     if (kind === 'pharmacist' && !pharmacist) {
@@ -791,8 +792,13 @@ export default function App() {
     setComposerKind(kind);
     setPage(p);
     setSelected(null);
-    setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : 'operation');
-    if (['new', 'drafts', 'edit', 'inbox', 'history'].includes(p)) setPassageMenuOpen(true);
+    if (uiPreferences.navigation === 'top') {
+      setOpenNavGroup('');
+      setPassageMenuOpen(false);
+    } else {
+      setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : 'operation');
+      if (['new', 'drafts', 'edit', 'inbox', 'history'].includes(p)) setPassageMenuOpen(true);
+    }
     setMobile(false);
   };
 
