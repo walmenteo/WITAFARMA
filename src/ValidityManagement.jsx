@@ -379,7 +379,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
         <div className="panel validity-form-panel">
           <div className="panel-head"><div><h2><Settings2 size={18} /> Classificação por prazo</h2><p>Os limites são globais e valem para as duas farmácias.</p></div><ShieldCheck size={22} /></div>
           <form className="validity-form thresholds-form" onSubmit={saveThresholds}>
-            <label>Verde — monitoramento a partir de (dias)<input type="number" min="2" value={thresholds.green_days} onChange={event => setThresholds(previous => ({ ...previous, green_days: event.target.value }))} required /></label>
+            <label>Verde — acima de (dias)<input type="number" min="2" value={thresholds.green_days} onChange={event => setThresholds(previous => ({ ...previous, green_days: event.target.value }))} required /></label>
             <label>Amarelo — atenção a partir de (dias)<input type="number" min="0" value={thresholds.yellow_days} onChange={event => setThresholds(previous => ({ ...previous, yellow_days: event.target.value }))} required /></label>
             <div className="wide validity-threshold-preview">
               <span className="validity-level level-green">Verde</span> acima de {thresholds.green_days} dias
