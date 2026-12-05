@@ -113,7 +113,7 @@ drop policy if exists validity_dismissals_update on public.validity_alert_dismis
 create policy validity_dismissals_update on public.validity_alert_dismissals
 for update to anon, authenticated using (true) with check (true);
 
--- Cria um lote. Se ja existir o mesmo produto + lote + validade na mesma
+-- Cria um lote. Se ja existir o mesmo produto + lote na mesma
 -- farmacia, retorna o registro existente sem somar quantidade automaticamente.
 create or replace function public.validity_create_lot(
   p_pharmacy text,
