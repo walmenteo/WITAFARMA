@@ -1400,6 +1400,7 @@ export default function App() {
             </div>
           )}
           {page === 'dashboard' && (
+            <>
             <Dashboard
               stats={{
                 today: unitRecords.filter(r => r.date === today()).length,
@@ -1436,6 +1437,7 @@ export default function App() {
               activeUnit={session.unit}
               onOpenModule={() => nav('validity')}
             />
+            </>
           )}
           {(page === 'new' || page === 'edit') && (
             <PassageWizard
