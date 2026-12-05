@@ -406,3 +406,97 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
     </section>
   );
 }
+
+
+export function ValidityAlertsPanel({ currentUser, activeUnit = 'central', onOpenModule }) {
+  const [lots, setLots] = useState([]);
+  const [settings, setSettings] = useState({ green_days: 60, yellow_days: 30 });
+  const [dismissals, setDismissals] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const actorId = String(currentUser?.id || '');
+  const isPharmacist = ['pharmacist', 'admin'].includes(roleValue(currentUser?.role));
+
+  const refresh = useCallback(async () => {
+    try {
+      const [lotResult, settingResult, dismissalResult] = await Promise.all([
+        supabase.from('validity_lots').select('id, pharmacy, product_name, batch_number, expiry_date, current_quantity, unit_label, created_by_name, status').eq('status', 'active').gt('current_quantity', 0).order('expiry_date'),
+        supabase.from('validity_alert_settings').select('green_days, yellow_days').eq('id', 1).maybeSingle(),
+        supabase.from('validity_alert_dismissals').select('lot_id, dismissed_level').eq('user_id', actorId)
+      ]);
+      for (const result of [lotResult, settingResult, dismissalResult]) if (result.error) throw result.error;
+      setLots(lotResult.data || []);
+      setSettings(settingResult.data || { green_days: 60, yellow_days: 30 });
+      setDismissals(dismissalResult.data || []);
+      setError('');
+    } catch (err) {
+      setError(err?.message || 'Não foi possível carregar os alertas de validade.');
+    } finally {
+      setLoading(false);
+    }
+  }, [actorId]);
+
+  useEffect(() => {
+    refresh();
+    const interval = setInterval(refresh, 30000);
+    const onFocus = () => refresh();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refresh]);
+
+  const scoped = lots.filter(lot => isPharmacist || lot.pharmacy === activeUnit).map(lot => {
+    const days = daysUntil(lot.expiry_date);
+    return { ...lot, days, level: classify(days, settings) };
+  });
+  const visible = scoped.filter(lot => {
+    const dismissed = dismissals.find(item => item.lot_id === lot.id);
+    return !dismissed || dismissed.dismissed_level !== lot.level;
+  });
+
+  const minimize = async lot => {
+    try {
+      const { error: upsertError } = await supabase.from('validity_alert_dismissals').upsert({
+        user_id: actorId,
+        lot_id: lot.id,
+        dismissed_level: lot.level,
+        dismissed_at: new Date().toISOString()
+      }, { onConflict: 'user_id,lot_id' });
+      if (upsertError) throw upsertError;
+      await refresh();
+    } catch (err) {
+      setError(err?.message || 'Não foi possível minimizar o aviso.');
+    }
+  };
+
+  if (loading || (!visible.length && !error)) return null;
+
+  return (
+    <section className="panel validity-home-alerts">
+      <div className="panel-head">
+        <div>
+          <h2><Bell size={17} /> Alertas de validade</h2>
+          <p>Os avisos aparecem conforme a farmácia e o perfil de acesso. Minimizar afeta somente sua conta.</p>
+        </div>
+        <button className="btn secondary" onClick={onOpenModule}>Abrir Gestão de Validade <ChevronRight size={14} /></button>
+      </div>
+      {error && <div className="notice"><AlertTriangle size={15} /><span>{error}</span></div>}
+      {visible.map(lot => (
+        <article className={`validity-home-alert level-${lot.level}`} key={lot.id}>
+          <div className="validity-home-alert-info">
+            <span className={`validity-level level-${lot.level}`}>{lot.days <= 0 ? 'Vencido' : ({ green: 'Monitoramento', yellow: 'Atenção', orange: 'Prioridade' }[lot.level])}</span>
+            <b>{lot.product_name}</b>
+            <small>Lote {lot.batch_number} · {pharmacyName(lot.pharmacy)} · {numberValue(lot.current_quantity)} {lot.unit_label}</small>
+            <small>{lot.days < 0 ? `Vencido há ${Math.abs(lot.days)} dia(s)` : lot.days === 0 ? 'Vence hoje' : `Vence em ${lot.days} dia(s)`} · Cadastrado por {lot.created_by_name}</small>
+          </div>
+          <div className="validity-home-alert-actions">
+            <button className="btn secondary" onClick={() => minimize(lot)}>Minimizar</button>
+          </div>
+        </article>
+      ))}
+      {!visible.length && error && <p>Não foi possível consultar os avisos.</p>}
+    </section>
+  );
+}
