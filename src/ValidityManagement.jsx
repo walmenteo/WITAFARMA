@@ -29,6 +29,22 @@ const daysUntil = value => {
 const roleValue = role => role === 'farmaceutico' ? 'pharmacist' : role || '';
 const pharmacyName = value => PHARMACIES.find(item => item.value === value)?.label || value;
 const numberValue = value => Number(value || 0).toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+const catalogProductType = category => {
+  const value = String(category || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (value.includes('material') || value.includes('consumo')) return 'Material';
+  if (value.includes('solu')) return 'Solução';
+  if (value.includes('saude')) return 'Produto para saúde';
+  return 'Medicamento';
+};
+const normalizeCatalogProduct = (item, index = 0) => ({
+  id: String(item?.id ?? ('med-' + index)),
+  codigo: String(item?.codigo || ('MED-' + index)),
+  nome_comercial: String(item?.nome_comercial || 'Sem Nome'),
+  principio_ativo: String(item?.principio_ativo || item?.nome_comercial || 'N/A'),
+  apresentacao: String(item?.apresentacao || 'Unidade'),
+  categoria: String(item?.categoria || 'Geral'),
+  ativo: item?.ativo !== false
+});
 
 function classify(days, settings) {
   if (days <= 0) return 'orange';
@@ -47,6 +63,11 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [search, setSearch] = useState('');
+  const [catalog, setCatalog] = useState([]);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [selectedCatalogProduct, setSelectedCatalogProduct] = useState(null);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState('');
   const [pharmacyFilter, setPharmacyFilter] = useState(
     ['pharmacist', 'admin'].includes(roleValue(currentUser?.role)) ? 'all' : activeUnit
   );
@@ -70,6 +91,41 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
     name: String(currentUser?.name || currentUser?.username || 'Usuário'),
     role: roleValue(currentUser?.role)
   };
+
+  const loadCatalog = useCallback(async () => {
+    setCatalogLoading(true);
+    setCatalogError('');
+    try {
+      let allMedications = [];
+      let page = 0;
+      const pageSize = 1000;
+      let fetchMore = true;
+      let tableError = null;
+      while (fetchMore) {
+        const { data, error: queryError } = await supabase
+          .from('medications')
+          .select('*')
+          .range(page * pageSize, (page + 1) * pageSize - 1);
+        if (queryError) { tableError = queryError; break; }
+        if (Array.isArray(data) && data.length) {
+          allMedications = allMedications.concat(data);
+          fetchMore = data.length === pageSize;
+          page += 1;
+        } else fetchMore = false;
+      }
+      // Mesmo catálogo usado pelo Caderno de Perdas; compatibilidade com o estado legado.
+      if (!allMedications.length) {
+        const { data, error: stateError } = await supabase
+          .from('app_state').select('payload').eq('id', 1).maybeSingle();
+        if (stateError) throw stateError;
+        allMedications = Array.isArray(data?.payload?.medications) ? data.payload.medications : [];
+      }
+      setCatalog(allMedications.map(normalizeCatalogProduct));
+      if (!allMedications.length && tableError) throw tableError;
+    } catch (err) {
+      setCatalogError(err?.message || 'Não foi possível carregar o catálogo padronizado do Caderno de Perdas.');
+    } finally { setCatalogLoading(false); }
+  }, []);
 
   const loadData = useCallback(async () => {
     setError('');
@@ -98,6 +154,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
 
   useEffect(() => {
     loadData();
+    loadCatalog();
     const interval = setInterval(loadData, 30000);
     const onFocus = () => loadData();
     window.addEventListener('focus', onFocus);
@@ -105,7 +162,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
     };
-  }, [loadData]);
+  }, [loadData, loadCatalog]);
 
   const activeLots = useMemo(() => lots.filter(lot => lot.status === 'active' && Number(lot.current_quantity) > 0), [lots]);
   const enrichedLots = useMemo(() => activeLots.map(lot => {
@@ -128,6 +185,17 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
   });
 
   const updateForm = (key, value) => setForm(previous => ({ ...previous, [key]: value }));
+  const filteredCatalog = useMemo(() => {
+    const term = catalogSearch.trim().toLocaleLowerCase('pt-BR');
+    if (!term) return catalog.slice(0, 30);
+    return catalog.filter(item => [item.nome_comercial, item.principio_ativo, item.codigo]
+      .some(value => String(value || '').toLocaleLowerCase('pt-BR').includes(term))).slice(0, 30);
+  }, [catalog, catalogSearch]);
+  const chooseCatalogProduct = product => {
+    setSelectedCatalogProduct(product);
+    setForm(previous => ({ ...previous, product_name: product.nome_comercial, product_type: catalogProductType(product.categoria) }));
+    setCatalogSearch('');
+  };
 
   const submitLot = async event => {
     event.preventDefault();
@@ -135,6 +203,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
     setError('');
     setSuccess('');
     try {
+      if (!selectedCatalogProduct?.id) throw new Error('Selecione um medicamento ou material do catálogo padronizado do Caderno de Perdas.');
       const unitLabel = form.unit_label === 'Outros' ? form.custom_unit.trim() : form.unit_label;
       if (!unitLabel) throw new Error('Informe a unidade de contagem.');
       const { data, error: rpcError } = await supabase.rpc('validity_create_lot', {
@@ -176,6 +245,8 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
         setSuccess('Lote cadastrado e conferência inicial registrada.');
       }
       setForm(previous => ({ ...previous, product_name: '', product_type: 'Medicamento', batch_number: '', expiry_date: '', quantity: '', custom_unit: '' }));
+      setSelectedCatalogProduct(null);
+      setCatalogSearch('');
       await loadData();
     } catch (err) {
       setError(err?.message || 'Não foi possível salvar o lote.');
@@ -351,8 +422,23 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
           <div className="panel-head"><div><h2><PackagePlus size={18} /> Novo lote</h2><p>Se o mesmo produto e lote já existirem nesta farmácia, o sistema perguntará se deseja adicionar quantidade.</p></div></div>
           <form className="validity-form" onSubmit={submitLot}>
             <label>Farmácia<select value={form.pharmacy} disabled={!isPharmacist} onChange={event => updateForm('pharmacy', event.target.value)}>{PHARMACIES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-            <label>Tipo<select value={form.product_type} onChange={event => updateForm('product_type', event.target.value)}><option>Medicamento</option><option>Material</option><option>Produto para saúde</option><option>Outro</option></select></label>
-            <label className="wide">Medicamento ou material<input required value={form.product_name} onChange={event => updateForm('product_name', event.target.value)} placeholder="Nome do produto" /></label>
+            <label>Tipo<select value={form.product_type} onChange={event => updateForm('product_type', event.target.value)}><option>Medicamento</option><option>Material</option><option>Solução</option><option>Produto para saúde</option><option>Outro</option></select></label>
+            <div className="wide validity-catalog-picker">
+              <label htmlFor="validity-catalog-search">Medicamento ou material padronizado</label>
+              {selectedCatalogProduct ? (
+                <div className="validity-catalog-selected"><div><strong>[{selectedCatalogProduct.codigo}] {selectedCatalogProduct.nome_comercial}</strong><small>{selectedCatalogProduct.principio_ativo} · {selectedCatalogProduct.apresentacao} · {selectedCatalogProduct.categoria}</small></div><button type="button" className="text-btn" onClick={() => { setSelectedCatalogProduct(null); setForm(previous => ({ ...previous, product_name: '', product_type: 'Medicamento' })); }}>Trocar item</button></div>
+              ) : (
+                <>
+                  <div className="validity-catalog-search"><Search size={16} /><input id="validity-catalog-search" type="search" value={catalogSearch} onChange={event => setCatalogSearch(event.target.value)} placeholder="Pesquisar por nome, princípio ativo ou código..." autoComplete="off" /></div>
+                  <div className="validity-catalog-results">
+                    {catalogLoading ? <div className="empty">Carregando catálogo padronizado...</div> : catalogError ? <div className="empty">{catalogError}</div> : filteredCatalog.length ? filteredCatalog.map(item => (
+                      <button type="button" className="validity-catalog-option" key={item.id} onClick={() => chooseCatalogProduct(item)}><span><strong>[{item.codigo}] {item.nome_comercial}</strong><small>{item.principio_ativo}</small><small>{item.apresentacao} · {item.categoria}</small></span><span className="validity-catalog-add">Selecionar</span></button>
+                    )) : <div className="empty">{catalog.length ? 'Nenhum item encontrado. Tente outro termo.' : 'O catálogo padronizado não possui itens disponíveis.'}</div>}
+                  </div>
+                  <small className="validity-catalog-hint">Selecione um item cadastrado no Caderno de Perdas. O nome não pode ser digitado manualmente.</small>
+                </>
+              )}
+            </div>
             <label>Lote<input required value={form.batch_number} onChange={event => updateForm('batch_number', event.target.value)} placeholder="Número do lote" /></label>
             <label>Validade<input required type="date" value={form.expiry_date} onChange={event => updateForm('expiry_date', event.target.value)} /></label>
             <label>Quantidade<input required type="number" min="0.001" step="0.001" value={form.quantity} onChange={event => updateForm('quantity', event.target.value)} placeholder="Ex.: 25" /></label>
