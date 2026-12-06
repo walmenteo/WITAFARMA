@@ -1,7 +1,7 @@
 -- WITAFARMA - Acoes administrativas da Gestao de Validade
 -- Migration 007: exclusao de lotes e limpeza seletiva dos dados operacionais.
--- IMPORTANTE: o login legado nao usa Supabase Auth. A validacao do papel recebido
--- preserva o modelo atual do WITAFARMA, mas nao substitui autenticacao forte no banco.
+-- A validacao consulta o cadastro central pp_users do WITAFARMA, mesmo com login legado
+-- sem Supabase Auth. O papel enviado pelo navegador nao e aceito isoladamente.
 
 create or replace function public.validity_assert_admin(
   p_actor_id text,
@@ -12,13 +12,26 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  v_database_role text;
+  v_active boolean;
 begin
   if nullif(btrim(coalesce(p_actor_id, '')), '') is null
      or nullif(btrim(coalesce(p_actor_name, '')), '') is null then
     raise exception 'Nao foi possivel identificar o administrador.';
   end if;
-  if lower(coalesce(p_actor_role, '')) <> 'admin' then
-    raise exception 'Somente o administrador pode executar esta acao.' using errcode = '42501';
+
+  -- Confere o papel no cadastro central do WITAFARMA; nao confia apenas
+  -- no papel enviado pelo navegador.
+  select lower(coalesce(data->>'role', '')),
+         coalesce(nullif(data->>'active', '')::boolean, true)
+    into v_database_role, v_active
+    from public.pp_users
+   where id = p_actor_id;
+
+  if not found or v_database_role <> 'admin' or not v_active
+     or lower(coalesce(p_actor_role, '')) <> 'admin' then
+    raise exception 'Somente um administrador ativo pode executar esta acao.' using errcode = '42501';
   end if;
 end;
 $$;
