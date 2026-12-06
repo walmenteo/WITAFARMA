@@ -51,10 +51,11 @@ import './styles.css';
 
 const APP_NAME = 'WitaFarma';
 
-const defaultUiPreferences = { navigation: 'side', summaryFontSize: 14 };
+const defaultUiPreferences = { navigation: 'side', summaryFontSize: 14, textScale: 100 };
 const normalizeUiPreferences = value => ({
   navigation: value?.navigation === 'top' ? 'top' : 'side',
-  summaryFontSize: Math.min(22, Math.max(12, Number(value?.summaryFontSize) || 14))
+  summaryFontSize: Math.min(22, Math.max(12, Number(value?.summaryFontSize) || 14)),
+  textScale: Math.min(125, Math.max(85, Number(value?.textScale) || 100))
 });
 const APP_SUBTITLE = 'Farmácia Hospitalar';
 
@@ -454,11 +455,13 @@ export default function App() {
   const [mobile, setMobile] = useState(false);
   const [openNavGroup, setOpenNavGroup] = useState('');
   const [passageMenuOpen, setPassageMenuOpen] = useState(false);
+  const [appearanceMenuOpen, setAppearanceMenuOpen] = useState(false);
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
   const lossRefreshRequestRef = useRef(0);
   const navigationRef = useRef(null);
+  const appearanceRef = useRef(null);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -476,6 +479,7 @@ export default function App() {
         setOpenNavGroup('');
         setPassageMenuOpen(false);
       }
+      if (!appearanceRef.current?.contains(event.target)) setAppearanceMenuOpen(false);
     };
     document.addEventListener('pointerdown', closeNavigationOnOutsideClick);
     return () => document.removeEventListener('pointerdown', closeNavigationOnOutsideClick);
@@ -1105,12 +1109,13 @@ export default function App() {
 
   const deletePassage = id => {
     const target = records.find(r => r.id === id);
-    if (!admin || !target) return;
+    const canDelete = admin || (target.status === 'draft' && target.createdById === current?.id);
+    if (!canDelete || !target) return;
     recordAudit({
       id: uid(),
       entityType: 'passage',
       actor: current.name,
-      action: 'Exclusão de passagem específica',
+      action: admin ? 'Exclusão administrativa de passagem' : 'Exclusão do próprio rascunho',
       details: `${unitLabel(target.unit)} · ${dateBR(target.date)} · ${target.shift} · ${target.createdBy}`,
       at: stamp()
     });
@@ -1370,6 +1375,23 @@ export default function App() {
             <span className="prototype-pill">
               {cloudConnected ? 'SUPABASE CONECTADO' : 'AMBIENTE DE TESTE'}
             </span>
+            <div className="appearance-settings" ref={appearanceRef}>
+              <button className="icon-btn appearance-trigger" type="button" title="Ajustar tamanho das letras" aria-label="Ajustar tamanho das letras" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
+                <Settings2 size={18} />
+              </button>
+              {appearanceMenuOpen && (
+                <div className="appearance-menu">
+                  <b>Tamanho das letras</b>
+                  <div className="appearance-controls">
+                    <button type="button" disabled={(uiPreferences.textScale || 100) <= 85} onClick={() => updateUiPreferences({ textScale: Math.max(85, (uiPreferences.textScale || 100) - 5) })}>A−</button>
+                    <strong>{uiPreferences.textScale || 100}%</strong>
+                    <button type="button" disabled={(uiPreferences.textScale || 100) >= 125} onClick={() => updateUiPreferences({ textScale: Math.min(125, (uiPreferences.textScale || 100) + 5) })}>A+</button>
+                  </div>
+                  <small>Altera somente o conteúdo da página. Cabeçalho e identificação do WITAFARMA permanecem no tamanho original.</small>
+                  <button className="appearance-reset" type="button" onClick={() => updateUiPreferences({ textScale: 100 })}>Restaurar tamanho padrão</button>
+                </div>
+              )}
+            </div>
             <button
               className="btn secondary layout-switch"
               title="Alternar posição do menu"
@@ -1391,7 +1413,7 @@ export default function App() {
             </button>
           </div>
         </header>
-        <div className="content">
+        <div className="content" style={{ zoom: (uiPreferences.textScale || 100) / 100 }}>
           <div
             className="current-unit-banner"
             style={{
@@ -1460,6 +1482,8 @@ export default function App() {
               user={current}
               unit={session.unit}
               isPharmacist={pharmacist}
+              uiPreferences={uiPreferences}
+              onUiPreferenceChange={updateUiPreferences}
               passageKind={
                 page === 'edit'
                   ? selected?.passageKind || 'standard'
@@ -1490,6 +1514,9 @@ export default function App() {
                 r => r.status === 'draft' && (r.createdById === current.id || pharmacist)
               )}
               onOpen={open}
+              currentUser={current}
+              isAdmin={admin}
+              onDelete={deletePassage}
               empty="Nenhuma passagem em andamento."
             />
           )}
@@ -1510,6 +1537,7 @@ export default function App() {
               onOpen={open}
               searchable
               isAdmin={admin}
+              currentUser={current}
               onDelete={deletePassage}
               onResetPassages={resetPassagesOnly}
             />
@@ -2489,6 +2517,8 @@ function PassageWizard({
   sections = [],
   questions = [],
   requestTypes: propRequestTypes = requestTypes,
+  uiPreferences = defaultUiPreferences,
+  onUiPreferenceChange,
   onCancel,
   onSave,
   onAutoSave,
@@ -3341,6 +3371,14 @@ function PassageWizard({
               <b>{user.name}</b>
             </div>
           </div>
+          <div className="action-group summary-heading-actions wizard-summary-controls">
+            <span className="muted">Tamanho do resumo</span>
+            <div className="summary-font-controls" aria-label="Ajustar tamanho do texto do resumo">
+              <button type="button" title="Diminuir letra" aria-label="Diminuir letra" disabled={(uiPreferences.summaryFontSize || 14) <= 12} onClick={() => onUiPreferenceChange?.({ summaryFontSize: (uiPreferences.summaryFontSize || 14) - 1 })}>A−</button>
+              <span>{uiPreferences.summaryFontSize || 14}px</span>
+              <button type="button" title="Aumentar letra" aria-label="Aumentar letra" disabled={(uiPreferences.summaryFontSize || 14) >= 22} onClick={() => onUiPreferenceChange?.({ summaryFontSize: (uiPreferences.summaryFontSize || 14) + 1 })}>A+</button>
+            </div>
+          </div>
           <SummaryText
             text={makeSummary(
               {
@@ -3359,6 +3397,7 @@ function PassageWizard({
               activeSections,
               activeQuestions
             )}
+            fontSize={uiPreferences.summaryFontSize || 14}
           />
           <div className="signature-box">
             <ShieldCheck />
@@ -3431,6 +3470,7 @@ function RecordList({
   empty,
   searchable,
   isAdmin = false,
+  currentUser,
   onDelete,
   onResetPassages
 }) {
@@ -3526,15 +3566,16 @@ function RecordList({
                           <button className="text-btn" type="button" onClick={() => onOpen(r)}>
                             Abrir
                           </button>
-                          {isAdmin && (
+                          {(isAdmin || (r.status === 'draft' && r.createdById === currentUser?.id)) && (
                             <button
                               className="icon-action danger"
-                              title="Excluir esta passagem"
+                              title={isAdmin ? 'Excluir esta passagem' : 'Excluir seu próprio rascunho'}
                               type="button"
                               onClick={() => {
-                                if (window.confirm('Excluir esta passagem específica?')) {
-                                  onDelete?.(r.id);
-                                }
+                                const message = isAdmin
+                                  ? 'Excluir esta passagem específica?'
+                                  : 'Excluir este rascunho iniciado por você? Esta ação não poderá ser desfeita.';
+                                if (window.confirm(message)) onDelete?.(r.id);
                               }}
                             >
                               <Trash2 size={15} />
