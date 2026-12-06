@@ -234,7 +234,7 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
    {data.modalities.filter(x=>x.active!==false).map(x=><label key={x.id} style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}><input type="checkbox" checked={selectedMods.includes(x.id)} onChange={e=>{setDashboardSector('Todos');setSelectedMods(old=>e.target.checked?[...old,x.id]:old.filter(id=>id!==x.id))}}/>{x.name}</label>)}
   </div></div>
  </section>
- {selectedMods.length===0&&<section style={{...css.card,background:'#f8fafc',color:'#536980}}><b>Nenhuma modalidade selecionada</b><p style={{...css.muted,marginBottom:0}}>Selecione uma ou mais modalidades acima para calcular os indicadores e gerar o relatório gerencial.</p></section>}
+ {selectedMods.length===0&&<section style={{...css.card,background:'#f8fafc',color:'#536980'}}><b>Nenhuma modalidade selecionada</b><p style={{...css.muted,marginBottom:0}}>Selecione uma ou mais modalidades acima para calcular os indicadores e gerar o relatório gerencial.</p></section>}
  <div style={{...css.grid,opacity:selectedMods.length?1:0.65}}>
   {[['Auditorias realizadas',totals.done,'#20334b'],['Equipamentos ativos',selectedAssets.length,'#20334b'],['Equipamentos auditados',completedAssets.length,'#188052'],['Cobertura do mês',coverageRate+'%','#247eac'],['Pendentes',pendingAssets.length,'#b43e3e'],['Aprovadas',totals.approved,'#188052'],['Com ressalvas',totals.remarks,'#93691c'],['Reprovadas',totals.rejected,'#b43e3e'],['Não conformidades',totals.nc,'#b43e3e'],['Conformidade dos itens',complianceRate+'%','#188052']].map(([label,value,color])=><div key={label} style={css.stat}><div style={css.muted}>{label}</div><div style={{fontSize:25,fontWeight:800,color,marginTop:5}}>{value}</div></div>)}
  </div>
