@@ -452,12 +452,13 @@ export default function App() {
   const [composerKind, setComposerKind] = useState('standard');
   const [selected, setSelected] = useState(null);
   const [mobile, setMobile] = useState(false);
-  const [openNavGroup, setOpenNavGroup] = useState('operation');
+  const [openNavGroup, setOpenNavGroup] = useState('');
   const [passageMenuOpen, setPassageMenuOpen] = useState(false);
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
   const lossRefreshRequestRef = useRef(0);
+  const navigationRef = useRef(null);
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -468,6 +469,17 @@ export default function App() {
   useEffect(() => {
     noticesRef.current = notices;
   }, [notices]);
+
+  useEffect(() => {
+    const closeNavigationOnOutsideClick = event => {
+      if (!navigationRef.current?.contains(event.target)) {
+        setOpenNavGroup('');
+        setPassageMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', closeNavigationOnOutsideClick);
+    return () => document.removeEventListener('pointerdown', closeNavigationOnOutsideClick);
+  }, []);
 
   useEffect(() => save(KEYS.users, users), [users]);
   useEffect(() => save(KEYS.records, records), [records]);
@@ -775,7 +787,9 @@ export default function App() {
         tab: 'registrar',
         focusCode: 'registrar'
       });
-      if (uiPreferences.navigation === 'top') setOpenNavGroup('');
+      setOpenNavGroup('');
+      setPassageMenuOpen(false);
+      setMobile(false);
       return;
     }
     if (kind === 'pharmacist' && !pharmacist) {
@@ -793,19 +807,16 @@ export default function App() {
     setComposerKind(kind);
     setPage(p);
     setSelected(null);
-    if (uiPreferences.navigation === 'top') {
-      setOpenNavGroup('');
-      setPassageMenuOpen(false);
-    } else {
-      setOpenNavGroup(['auditoria-farmaceutica', 'audit', 'settings', 'users'].includes(p) ? 'management' : p.startsWith('validity') ? 'validity' : 'operation');
-      if (['new', 'drafts', 'edit', 'inbox', 'history'].includes(p)) setPassageMenuOpen(true);
-    }
+    setOpenNavGroup('');
+    setPassageMenuOpen(false);
     setMobile(false);
   };
 
   const open = r => {
     setSelected(r);
     setPage('detail');
+    setOpenNavGroup('');
+    setPassageMenuOpen(false);
   };
 
   const syncPassage = async rec => {
@@ -1239,7 +1250,7 @@ export default function App() {
             <X />
           </button>
         </div>
-        <nav className="primary-navigation" aria-label="Navegação principal">
+        <nav ref={navigationRef} className="primary-navigation" aria-label="Navegação principal">
           <div className="nav-group">
             <button
               type="button"
