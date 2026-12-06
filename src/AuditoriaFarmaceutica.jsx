@@ -7,6 +7,16 @@ const uid=()=>crypto.randomUUID?.()||('aud-'+Date.now()+'-'+Math.random());
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const monthOf=d=>String(d||'').slice(0,7);
 const brDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('pt-BR'):'—';
+const normalizeText=value=>String(value||'').normalize('NFD').replace(/[\\u0300-\\u036f]/g,'').toLowerCase().replace(/\\s+/g,' ').trim();
+const sectorKey=value=>normalizeText(value||'Sem setor')||'sem setor';
+const sectorLabel=(current,candidate)=>{
+ const a=String(current||'Sem setor'),b=String(candidate||'Sem setor');
+ return /[áéíóúãõâêôç]/i.test(b)&&!/[áéíóúãõâêôç]/i.test(a)?b:a;
+};
+const assetIdentity=asset=>{
+ const code=normalizeText(asset?.code);
+ return code?'patrimonio:'+code:'setor-equipamento:'+sectorKey(asset?.sector)+'|'+normalizeText(asset?.name);
+};
 const initialQuestions=[
 ['Lacre e rastreabilidade','1.1','Lacre anterior íntegro e com numeração idêntica ao último registro de controle.'],
 ['Lacre e rastreabilidade','1.2','Planilha/lista fixa de padronização anexada ao carrinho e devidamente atualizada.'],
@@ -50,7 +60,7 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
  const [modName,setModName]=useState(''),[modDesc,setModDesc]=useState(''),[editMod,setEditMod]=useState(null);
  const [qText,setQText]=useState(''),[qCategory,setQCategory]=useState(''),[editQ,setEditQ]=useState(null);
  const [assetSector,setAssetSector]=useState(''),[assetName,setAssetName]=useState(''),[assetCode,setAssetCode]=useState(''),[editingAssetId,setEditingAssetId]=useState(null);
- const [draft,setDraft]=useState(null),[month,setMonth]=useState(monthOf(today())),[selectedMods,setSelectedMods]=useState(['carrinhos-urgencia']),[search,setSearch]=useState(''),[dashboardSector,setDashboardSector]=useState('Todos');
+ const [draft,setDraft]=useState(null),[month,setMonth]=useState(monthOf(today())),[selectedMods,setSelectedMods]=useState([]),[search,setSearch]=useState(''),[dashboardSector,setDashboardSector]=useState('Todos');
  useEffect(()=>{
   let alive=true;
   (async()=>{
@@ -92,28 +102,46 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
  const questions=modality?(data.questions[modality.id]||[]):[];
  const assets=data.assets.filter(x=>x.modalityId===activeId&&x.active!==false);
  const monthAudits=data.audits.filter(x=>x.month===month&&selectedMods.includes(x.modalityId));
- const selectedAssets=data.assets.filter(x=>selectedMods.includes(x.modalityId)&&x.active!==false);
- const doneIds=new Set(monthAudits.map(x=>x.assetId));
+ const rawSelectedAssets=data.assets.filter(x=>selectedMods.includes(x.modalityId)&&x.active!==false);
+ const selectedAssetMap=new Map();
+ rawSelectedAssets.forEach(asset=>{
+  const key=assetIdentity(asset);
+  const existing=selectedAssetMap.get(key);
+  if(!existing)selectedAssetMap.set(key,{...asset,_identity:key});
+  else selectedAssetMap.set(key,{...existing,sector:sectorLabel(existing.sector,asset.sector),code:existing.code||asset.code});
+ });
+ const selectedAssets=[...selectedAssetMap.values()];
+ const auditIdentity=audit=>{
+  const linkedAsset=data.assets.find(asset=>asset.id===audit.assetId);
+  return linkedAsset?assetIdentity(linkedAsset):'setor-equipamento:'+sectorKey(audit.sector)+'|'+normalizeText(audit.assetName);
+ };
+ const auditedAssetKeys=new Set(monthAudits.map(auditIdentity));
+ const completedAssets=selectedAssets.filter(asset=>auditedAssetKeys.has(asset._identity));
+ const pendingAssets=selectedAssets.filter(asset=>!auditedAssetKeys.has(asset._identity));
 
 
 
  const totals=useMemo(()=>({done:monthAudits.length,approved:monthAudits.filter(x=>x.conclusion==='Aprovado').length,remarks:monthAudits.filter(x=>x.conclusion==='Aprovado com ressalvas').length,rejected:monthAudits.filter(x=>x.conclusion==='Reprovado').length,conforming:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>a.value==='C').length,0),nc:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>a.value==='NC').length,0),blank:monthAudits.reduce((n,x)=>n+x.answers.filter(a=>!a.value).length,0)}),[monthAudits]);
- const auditedAssetIds=new Set(monthAudits.map(a=>a.assetId).filter(Boolean));
- const completedAssets=selectedAssets.filter(a=>auditedAssetIds.has(a.id));
- const pendingAssets=selectedAssets.filter(a=>!auditedAssetIds.has(a.id));
+
  const totalItems=totals.conforming+totals.nc+totals.blank;
  const complianceRate=totalItems?Math.round(100*totals.conforming/totalItems):0;
  const coverageRate=selectedAssets.length?Math.round(100*completedAssets.length/selectedAssets.length):0;
  const sectorMetrics=useMemo(()=>{
-  const names=[...new Set([...selectedAssets.map(a=>a.sector||'Sem setor'),...monthAudits.map(a=>a.sector||'Sem setor')])].sort();
-  return names.map(name=>{
-   const sectorAssets=selectedAssets.filter(a=>(a.sector||'Sem setor')===name);
-   const rows=monthAudits.filter(a=>(a.sector||'Sem setor')===name);
+  const sectorNames=new Map();
+  [...selectedAssets.map(a=>a.sector||'Sem setor'),...monthAudits.map(a=>a.sector||'Sem setor')].forEach(name=>{
+   const key=sectorKey(name),current=sectorNames.get(key);
+   sectorNames.set(key,current?sectorLabel(current,name):name);
+  });
+  return [...sectorNames.entries()].sort((a,b)=>a[1].localeCompare(b[1],'pt-BR')).map(([key,name])=>{
+   const sectorAssets=selectedAssets.filter(a=>sectorKey(a.sector)===key);
+   const rows=monthAudits.filter(a=>sectorKey(a.sector)===key);
+   const completedKeys=new Set(rows.map(auditIdentity));
+
    const conforming=rows.reduce((n,a)=>n+(a.answers||[]).filter(x=>x.value==='C').length,0);
    const nc=rows.reduce((n,a)=>n+(a.answers||[]).filter(x=>x.value==='NC').length,0);
    const blank=rows.reduce((n,a)=>n+(a.answers||[]).filter(x=>!x.value).length,0);
    const items=conforming+nc+blank;
-   return {name,assets:sectorAssets.length,audits:rows.length,pending:sectorAssets.filter(a=>!auditedAssetIds.has(a.id)).length,approved:rows.filter(a=>a.conclusion==='Aprovado').length,remarks:rows.filter(a=>a.conclusion==='Aprovado com ressalvas').length,rejected:rows.filter(a=>a.conclusion==='Reprovado').length,conforming,nc,blank,compliance:items?Math.round(100*conforming/items):0,rows};
+   return {name,assets:sectorAssets.length,audits:rows.length,pending:sectorAssets.filter(a=>!completedKeys.has(a._identity)).length,approved:rows.filter(a=>a.conclusion==='Aprovado').length,remarks:rows.filter(a=>a.conclusion==='Aprovado com ressalvas').length,rejected:rows.filter(a=>a.conclusion==='Reprovado').length,conforming,nc,blank,compliance:items?Math.round(100*conforming/items):0,rows};
   });
  },[selectedAssets,monthAudits]);
  const criticalQuestions=useMemo(()=>{
@@ -165,7 +193,7 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
   const esc=v=>String(v??'—').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const pct=(n,d)=>d?Math.round(100*n/d):0;
   const selectedAssetRows=selectedAssets.map(asset=>{
-   const audit=monthAudits.find(a=>a.assetId===asset.id);
+   const audit=monthAudits.find(a=>auditIdentity(a)===asset._identity);
    return '<tr><td>'+esc(asset.sector)+'</td><td>'+esc(asset.name)+'</td><td>'+esc(asset.code||'—')+'</td><td>'+(audit?'<b class="ok">Auditado</b>':'<b class="bad">Pendente</b>')+'</td><td>'+(audit?esc(audit.conclusion):'—')+'</td></tr>';
   }).join('');
   const sectorsHtml=sectorMetrics.map(s=>'<tr><td><b>'+esc(s.name)+'</b></td><td>'+s.assets+'</td><td>'+s.audits+'</td><td>'+s.pending+'</td><td>'+s.approved+'</td><td>'+s.remarks+'</td><td>'+s.rejected+'</td><td class="bad">'+s.nc+'</td><td>'+s.compliance+'%</td></tr>').join('');
@@ -200,9 +228,14 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
  {tab==='dashboard'&&mode==='manage'&&<div style={css.page}>
  <section style={css.card}>
   <div style={css.row}><div><h2 style={{fontSize:18,margin:0}}>Dashboard gerencial de qualidade farmacêutica</h2><p style={css.muted}>Cobertura, desempenho, pontos críticos e auditorias individuais da competência selecionada.</p></div><Field label="Mês / ano"><input style={css.input} type="month" value={month} onChange={e=>{setMonth(e.target.value);setDashboardSector('Todos')}}/></Field></div>
-  <b style={{fontSize:12}}>Modalidades incluídas no relatório</b><div style={{display:'flex',gap:14,flexWrap:'wrap',marginTop:8}}>{data.modalities.filter(x=>x.active!==false).map(x=><label key={x.id} style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}><input type="checkbox" checked={selectedMods.includes(x.id)} onChange={e=>setSelectedMods(old=>e.target.checked?[...old,x.id]:old.filter(id=>id!==x.id))}/>{x.name}</label>)}</div>
+  <b style={{fontSize:12}}>Modalidades incluídas no relatório</b><div style={{display:'flex',gap:14,flexWrap:'wrap',marginTop:8}}><div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap'}}>
+   <Btn onClick={()=>setSelectedMods([])} disabled={!selectedMods.length}>Limpar seleção</Btn>
+   <Btn onClick={()=>setSelectedMods(data.modalities.filter(x=>x.active!==false).map(x=>x.id))} disabled={selectedMods.length===data.modalities.filter(x=>x.active!==false).length}>Selecionar todas</Btn>
+   {data.modalities.filter(x=>x.active!==false).map(x=><label key={x.id} style={{display:'flex',alignItems:'center',gap:6,fontSize:12}}><input type="checkbox" checked={selectedMods.includes(x.id)} onChange={e=>{setDashboardSector('Todos');setSelectedMods(old=>e.target.checked?[...old,x.id]:old.filter(id=>id!==x.id))}}/>{x.name}</label>)}
+  </div></div>
  </section>
- <div style={css.grid}>
+ {selectedMods.length===0&&<section style={{...css.card,background:'#f8fafc',color:'#536980}}><b>Nenhuma modalidade selecionada</b><p style={{...css.muted,marginBottom:0}}>Selecione uma ou mais modalidades acima para calcular os indicadores e gerar o relatório gerencial.</p></section>}
+ <div style={{...css.grid,opacity:selectedMods.length?1:0.65}}>
   {[['Auditorias realizadas',totals.done,'#20334b'],['Equipamentos ativos',selectedAssets.length,'#20334b'],['Equipamentos auditados',completedAssets.length,'#188052'],['Cobertura do mês',coverageRate+'%','#247eac'],['Pendentes',pendingAssets.length,'#b43e3e'],['Aprovadas',totals.approved,'#188052'],['Com ressalvas',totals.remarks,'#93691c'],['Reprovadas',totals.rejected,'#b43e3e'],['Não conformidades',totals.nc,'#b43e3e'],['Conformidade dos itens',complianceRate+'%','#188052']].map(([label,value,color])=><div key={label} style={css.stat}><div style={css.muted}>{label}</div><div style={{fontSize:25,fontWeight:800,color,marginTop:5}}>{value}</div></div>)}
  </div>
  <section style={css.card}>
@@ -221,7 +254,7 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
  </section>
  <section style={css.card}>
   <div style={css.row}><b>Equipamentos pendentes de auditoria</b><span style={css.muted}>{pendingAssets.length} pendente(s)</span></div>
-  {pendingAssets.length?pendingAssets.map(a=><div key={a.id} style={{padding:'9px 0',borderTop:'1px solid #edf1f5'}}><b>{a.sector} — {a.name}</b><div style={css.muted}>{a.code||'Sem patrimônio'} · {data.modalities.find(m=>m.id===a.modalityId)?.name||'Modalidade'}</div></div>):<p style={{color:'#188052',fontSize:12}}>Todos os equipamentos ativos selecionados foram auditados nesta competência.</p>}
+  {pendingAssets.length?pendingAssets.map(a=><div key={a._identity} style={{padding:'9px 0',borderTop:'1px solid #edf1f5'}}><b>{a.sector} — {a.name}</b><div style={css.muted}>{a.code||'Sem patrimônio'} · {data.modalities.filter(m=>selectedMods.includes(m.id)&&data.assets.some(item=>item.id===a.id&&item.modalityId===m.id)).map(m=>m.name).join(', ')||'Modalidade'}</div></div>):<p style={{color:'#188052',fontSize:12}}>Todos os equipamentos ativos selecionados foram auditados nesta competência.</p>}
  </section>
  <section style={css.card}>
   <div style={css.row}><b>{dashboardSector==='Todos'?'Auditorias individuais do período':'Auditorias do setor: '+dashboardSector}</b><span style={css.muted}>{monthAudits.filter(a=>dashboardSector==='Todos'||(a.sector||'Sem setor')===dashboardSector).length} registro(s)</span></div>
