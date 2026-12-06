@@ -3006,3 +3006,110 @@ tr:last-child td {
     width: min(280px, 86vw);
   }
 }
+
+
+/* Ajustes individuais de leitura, sem alterar marca, menu lateral ou cabeçalho. */
+.appearance-settings {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.appearance-trigger {
+  width: 36px;
+  height: 36px;
+  color: #40516a;
+}
+.appearance-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 60;
+  width: 248px;
+  padding: 15px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 14px 35px rgba(15, 35, 60, .18);
+}
+.appearance-menu > b {
+  display: block;
+  margin-bottom: 12px;
+  color: #263750;
+  font-size: 13px;
+}
+.appearance-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.appearance-controls button {
+  width: 42px;
+  height: 34px;
+  border: 1px solid #dce5ed;
+  border-radius: 8px;
+  background: #f8fafc;
+  color: #246b94;
+  font-weight: 800;
+}
+.appearance-controls button:disabled { opacity: .35; cursor: not-allowed; }
+.appearance-controls strong { color: #263750; font-size: 13px; }
+.appearance-menu small {
+  display: block;
+  color: #718096;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.appearance-reset {
+  margin-top: 10px;
+  padding: 5px 0;
+  border: 0;
+  background: transparent;
+  color: #287da7;
+  font-size: 11px;
+  font-weight: 700;
+}
+.wizard-summary-controls {
+  justify-content: flex-end;
+  margin: 8px 0 10px;
+}
+.validity-admin-tools { margin-top: 18px; }
+.validity-admin-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.validity-admin-actions > div {
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid #e5eaf0;
+  border-radius: 10px;
+  background: #fbfcfe;
+}
+.validity-admin-actions b {
+  display: block;
+  color: #263750;
+  font-size: 12px;
+}
+.validity-admin-actions p {
+  min-height: 38px;
+  margin: 6px 0 12px;
+  color: #718096;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.validity-admin-actions .validity-admin-reset {
+  grid-column: 1 / -1;
+  border-color: #f0c7c1;
+  background: #fffafa;
+}
+.validity-admin-reset b { color: #a53d32; }
+.validity-lot-actions .btn.danger-outline { white-space: nowrap; }
+
+@media (max-width: 760px) {
+  .appearance-menu { right: -50px; }
+  .validity-admin-actions { grid-template-columns: 1fr; }
+  .validity-admin-actions .validity-admin-reset { grid-column: auto; }
+  .validity-admin-actions p { min-height: 0; }
+}
