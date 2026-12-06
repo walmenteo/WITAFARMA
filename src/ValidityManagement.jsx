@@ -85,6 +85,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
   const [withdrawForm, setWithdrawForm] = useState({ quantity: '', reason: 'Utilização', notes: '' });
   const [thresholds, setThresholds] = useState({ green_days: 60, yellow_days: 30 });
 
+  const isAdmin = roleValue(currentUser?.role) === 'admin';
   const isPharmacist = ['pharmacist', 'admin'].includes(roleValue(currentUser?.role));
   const actor = {
     id: String(currentUser?.id || ''),
@@ -310,6 +311,55 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
     }
   };
 
+  const deleteLot = async lot => {
+    if (!isAdmin || !lot) return;
+    if (!window.confirm(`Excluir o lote ${lot.batch_number} de ${lot.product_name}? As movimentações vinculadas e os avisos minimizados desse lote também serão removidos.`)) return;
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { error: rpcError } = await supabase.rpc('validity_admin_delete_lot', {
+        p_lot_id: lot.id,
+        p_actor_id: actor.id,
+        p_actor_name: actor.name,
+        p_actor_role: actor.role
+      });
+      if (rpcError) throw rpcError;
+      setSuccess('Lote e registros vinculados excluídos.');
+      await loadData();
+    } catch (err) {
+      setError(err?.message || 'Não foi possível excluir o lote.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const runAdminCleanup = async (rpcName, confirmation, successMessage, requireTypedConfirmation = false) => {
+    if (!isAdmin) return;
+    if (requireTypedConfirmation) {
+      const typed = window.prompt('Para confirmar esta operação, digite RESETAR:');
+      if (typed !== 'RESETAR') return;
+    }
+    if (!window.confirm(confirmation)) return;
+    setSaving(true);
+    setError('');
+    setSuccess('');
+    try {
+      const { error: rpcError } = await supabase.rpc(rpcName, {
+        p_actor_id: actor.id,
+        p_actor_name: actor.name,
+        p_actor_role: actor.role
+      });
+      if (rpcError) throw rpcError;
+      setSuccess(successMessage);
+      await loadData();
+    } catch (err) {
+      setError(err?.message || 'Não foi possível concluir a limpeza administrativa.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const saveThresholds = async event => {
     event.preventDefault();
     setSaving(true);
@@ -364,6 +414,7 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
       <div className="validity-lot-actions">
         <button className="btn primary" onClick={() => { setWithdrawal(lot); setWithdrawForm({ quantity: '', reason: 'Utilização', notes: '' }); }}>Registrar retirada</button>
         {view === 'dashboard' && <button className="btn secondary" onClick={() => minimizeAlert(lot)} title="Minimizar somente para seu usuário">Minimizar aviso</button>}
+        {isAdmin && <button className="btn danger-outline" type="button" disabled={saving} onClick={() => deleteLot(lot)}>Excluir lote</button>}
       </div>
     </article>
   );
@@ -477,6 +528,19 @@ export default function ValidityManagement({ currentUser, activeUnit = 'central'
             </div>
             <div className="wide validity-form-footer"><span>Última alteração: {settings.updated_by_name || 'Padrão do sistema'}</span><button className="btn primary" disabled={saving}>{saving ? 'Salvando...' : 'Salvar classificação'}</button></div>
           </form>
+        </div>
+      )}
+      {view === 'settings' && isAdmin && (
+        <div className="panel validity-admin-tools">
+          <div className="panel-head">
+            <div><h2><ShieldCheck size={18} /> Administração dos dados</h2><p>Estas ações afetam somente os registros operacionais da Gestão de Validade.</p></div>
+          </div>
+          <div className="validity-admin-actions">
+            <div><b>Limpar lotes cadastrados</b><p>Remove os lotes, as movimentações vinculadas e os avisos minimizados desses lotes.</p><button className="btn danger-outline" type="button" disabled={saving} onClick={() => runAdminCleanup('validity_admin_clear_lots', 'Confirma excluir todos os lotes e suas movimentações vinculadas?', 'Lotes e movimentações vinculadas foram removidos.')}>Limpar lotes</button></div>
+            <div><b>Limpar histórico de movimentações</b><p>Apaga somente o histórico. Os lotes e seus saldos permanecem cadastrados.</p><button className="btn danger-outline" type="button" disabled={saving} onClick={() => runAdminCleanup('validity_admin_clear_history', 'Confirma apagar todo o histórico de movimentações? Os lotes e saldos serão preservados.', 'Histórico de movimentações limpo. Os lotes foram preservados.')}>Limpar histórico</button></div>
+            <div><b>Limpar avisos minimizados</b><p>Restaura os avisos para todos os usuários, sem excluir lotes ou movimentações.</p><button className="btn danger-outline" type="button" disabled={saving} onClick={() => runAdminCleanup('validity_admin_clear_dismissals', 'Confirma limpar os avisos minimizados de todos os usuários?', 'Avisos minimizados removidos.')}>Limpar avisos</button></div>
+            <div className="validity-admin-reset"><b>Resetar Gestão de Validade</b><p>Remove todos os lotes, movimentações e avisos minimizados. Preserva os prazos de alerta, medicamentos padronizados, perguntas, opções, usuários e os demais módulos do WITAFARMA.</p><button className="btn danger" type="button" disabled={saving} onClick={() => runAdminCleanup('validity_admin_reset', 'Esta ação apagará todos os dados operacionais da Gestão de Validade. Nenhum medicamento padronizado, pergunta, opção, usuário ou configuração será excluído. Deseja continuar?', 'Gestão de Validade resetada. Configurações e cadastros padronizados foram preservados.', true)}>Resetar Gestão de Validade</button></div>
+          </div>
         </div>
       )}
 
