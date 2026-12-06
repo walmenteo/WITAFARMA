@@ -1109,8 +1109,9 @@ export default function App() {
 
   const deletePassage = id => {
     const target = records.find(r => r.id === id);
+    if (!target) return;
     const canDelete = admin || (target.status === 'draft' && target.createdById === current?.id);
-    if (!canDelete || !target) return;
+    if (!canDelete) return;
     recordAudit({
       id: uid(),
       entityType: 'passage',
