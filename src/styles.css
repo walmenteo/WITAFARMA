@@ -2924,3 +2924,85 @@ tr:last-child td {
 @media (hover: none) and (pointer: coarse) {
   .nav-item, .nav-group-toggle, .btn, button { min-height: 40px; }
 }
+
+
+/* Ajuste do drawer em telas pequenas: navegação no topo e rodapé no fim */
+@media (max-width: 900px) {
+  .app-shell.nav-side .sidebar,
+  .app-shell.nav-top .sidebar {
+    width: min(280px, 84vw);
+    max-width: 280px;
+    height: 100dvh;
+    min-height: 0;
+    padding: max(16px, env(safe-area-inset-top)) 14px max(16px, env(safe-area-inset-bottom));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .app-shell.nav-side .brand,
+  .app-shell.nav-top .brand {
+    flex: 0 0 auto;
+    padding: 0 6px 18px;
+  }
+
+  .app-shell.nav-side .primary-navigation,
+  .app-shell.nav-top .primary-navigation {
+    flex: 0 0 auto;
+    width: 100%;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 6px;
+  }
+
+  .app-shell.nav-side .nav-group,
+  .app-shell.nav-top .nav-group {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .app-shell.nav-side .nav-group-toggle,
+  .app-shell.nav-top .nav-group-toggle {
+    width: 100%;
+    min-height: 46px;
+  }
+
+  .app-shell.nav-side .nav-submenu,
+  .app-shell.nav-top .nav-submenu {
+    position: static;
+    width: 100%;
+    min-width: 0;
+    max-height: none;
+    overflow: visible;
+    padding: 6px 4px 8px;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .app-shell.nav-side .sidebar-bottom,
+  .app-shell.nav-top .sidebar-bottom {
+    flex: 0 0 auto;
+    margin: auto 0 0;
+    padding-top: 20px;
+  }
+
+  .app-shell.nav-side .user-mini,
+  .app-shell.nav-top .user-mini {
+    margin-bottom: 12px;
+    padding: 12px 5px;
+  }
+}
+
+@media (max-width: 420px) {
+  .app-shell.nav-side .sidebar,
+  .app-shell.nav-top .sidebar {
+    width: min(280px, 86vw);
+  }
+}
