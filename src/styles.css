@@ -2766,3 +2766,25 @@ tr:last-child td {
 }
 
 .app-shell.nav-top .primary-navigation { flex-wrap: wrap; }
+
+
+/* Seletor do catálogo padronizado do Caderno de Perdas na Gestão de Validade */
+.validity-catalog-picker { display:flex; flex-direction:column; gap:8px; }
+.validity-catalog-picker > label { color:#53647b; font-size:11px; font-weight:700; }
+.validity-catalog-search { display:flex; align-items:center; gap:9px; min-height:42px; padding:0 11px; border:1px solid #dce5ee; border-radius:9px; background:#fff; color:#8290a2; }
+.validity-catalog-search:focus-within { border-color:#70a9cb; box-shadow:0 0 0 3px rgba(49,130,179,.10); }
+.validity-catalog-search input { flex:1; min-width:0; border:0; outline:0; box-shadow:none; padding:9px 0; background:transparent; color:#293d57; font-size:12px; }
+.validity-catalog-results { max-height:280px; overflow:auto; border:1px solid #e2e9f0; border-radius:10px; background:#fff; }
+.validity-catalog-option { display:flex; width:100%; align-items:center; justify-content:space-between; gap:12px; padding:11px 13px; border:0; border-bottom:1px solid #edf1f5; background:#fff; text-align:left; cursor:pointer; }
+.validity-catalog-option:last-child { border-bottom:0; }
+.validity-catalog-option:hover,.validity-catalog-option:focus-visible { background:#f2f8fc; outline:0; }
+.validity-catalog-option > span:first-child { min-width:0; display:flex; flex-direction:column; gap:3px; }
+.validity-catalog-option strong { color:#2c425d; font-size:11px; }
+.validity-catalog-option small { color:#7b899b; font-size:10px; }
+.validity-catalog-add { flex:none; color:#176b9c; font-size:10px; font-weight:800; }
+.validity-catalog-selected { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:13px; border:1px solid #b9d9eb; border-radius:10px; background:#f1f8fc; }
+.validity-catalog-selected > div { min-width:0; display:flex; flex-direction:column; gap:5px; }
+.validity-catalog-selected strong { color:#244563; font-size:12px; }
+.validity-catalog-selected small,.validity-catalog-hint { color:#78889b; font-size:10px; }
+.validity-catalog-selected .text-btn { flex:none; }
+.validity-catalog-hint { font-weight:500; }
