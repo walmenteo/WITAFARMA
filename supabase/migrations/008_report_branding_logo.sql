@@ -45,7 +45,7 @@ begin
     raise exception 'Acesso negado: credenciais de administrador inválidas.' using errcode = '42501';
   end if;
 
-  if p_mime_type not in ('image/png','image/jpeg','image/webp') then
+  if p_mime_type is null or p_mime_type not in ('image/png','image/jpeg','image/webp') then
     raise exception 'Formato inválido. Envie PNG, JPG ou WEBP.';
   end if;
 
@@ -88,7 +88,7 @@ begin
     where lower(coalesce(u.data->>'username','')) = lower(trim(coalesce(p_username,'')))
       and coalesce(u.data->>'password','') = coalesce(p_password,'')
       and lower(coalesce(u.data->>'role','')) = 'admin'
-      and coalesce((u.data->>'active')::boolean, true) = true
+      and lower(coalesce(u.data->>'active','true')) <> 'false'
   ) then
     raise exception 'Acesso negado: credenciais de administrador inválidas.' using errcode = '42501';
   end if;
