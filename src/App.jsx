@@ -532,7 +532,8 @@ export default function App() {
   }, [current?.id, current?.uiPreferences]);
 
   const dismissBirthdayAlert = person => {
-    const key = today() + '-' + person.id;
+    // Cada conta dispensa seus próprios avisos, sem ocultá-los dos demais usuários.
+    const key = today() + '-' + (current?.id || 'guest') + '-' + person.id;
     const next = { ...dismissedBirthdayAlerts, [key]: true };
     setDismissedBirthdayAlerts(next);
     save('pp_birthday_dismissals_v1', next);
@@ -1518,9 +1519,9 @@ export default function App() {
         </header>
         <div className="content" style={{ zoom: (uiPreferences.textScale || 100) / 100 }}>
           {getUpcomingBirthdayReminders(users).map(person => {
-            const dismissalKey = today() + '-' + person.id;
+            const dismissalKey = today() + '-' + (current?.id || 'guest') + '-' + person.id;
             if (dismissedBirthdayAlerts[dismissalKey]) return null;
-            if (person.kind === 'today') {
+            if (person.kind === 'today' && current?.id === person.id) {
               return (
                 <section key={person.id} className="birthday-celebration" role="status">
                   <button className="birthday-dismiss" type="button" title="Fechar aviso" aria-label="Fechar aviso de aniversário" onClick={() => dismissBirthdayAlert(person)}>
@@ -1529,12 +1530,21 @@ export default function App() {
                   <div className="birthday-celebration-icon" aria-hidden="true">🎉🎂</div>
                   <div className="birthday-celebration-copy">
                     <span className="birthday-kicker">UM DIA ESPECIAL NO WITAFARMA</span>
-                    <h2>Hoje é aniversário de {person.name}!</h2>
+                    <h2>Hoje é seu aniversário, {person.name}!</h2>
                     <p>Parabéns pelo seu aniversário! Que Deus abençoe sua vida, ilumine seus caminhos e que este novo ciclo seja repleto de saúde, paz, alegrias e realizações.</p>
                     <strong>Com carinho, equipe WITAFARMA ❤️</strong>
                     <button className="birthday-confirm" type="button" onClick={() => dismissBirthdayAlert(person)}>Ok, obrigado!</button>
                   </div>
                 </section>
+              );
+            }
+            if (person.kind === 'today') {
+              return (
+                <div key={person.id} className="birthday-today-notice" role="status">
+                  <span aria-hidden="true">🎂</span>
+                  <strong>Hoje é aniversário de {person.name}!</strong>
+                  <button type="button" title="Dispensar aviso" aria-label={'Dispensar aviso de aniversário de ' + person.name} onClick={() => dismissBirthdayAlert(person)}><X size={16} /></button>
+                </div>
               );
             }
             return (
