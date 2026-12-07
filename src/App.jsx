@@ -1415,6 +1415,34 @@ export default function App() {
               <small>{cloudLabel}</small>
             </span>
           </div>
+          {uiPreferences.navigation === 'top' && (
+            <div className="top-layout-tools">
+              <div className="top-layout-user">
+                <div className="avatar">{(current.name || 'U').slice(0, 1).toUpperCase()}</div>
+                <span title={current.name}>{current.name}</span>
+              </div>
+              <div className="appearance-settings" ref={appearanceRef}>
+                <button className="icon-btn appearance-trigger" type="button" title="Configurações de aparência" aria-label="Configurações de aparência" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
+                  <Settings2 size={18} />
+                </button>
+                {appearanceMenuOpen && (
+                  <div className="appearance-menu">
+                    <b>Configurações de aparência</b>
+                    <button className="layout-switch btn secondary" type="button" onClick={() => { updateUiPreferences({ navigation: 'side' }); setAppearanceMenuOpen(false); }}>
+                      <Menu size={14} /> Usar menu lateral
+                    </button>
+                    <div className="appearance-controls">
+                      <button type="button" disabled={(uiPreferences.textScale || 100) <= 85} onClick={() => updateUiPreferences({ textScale: Math.max(85, (uiPreferences.textScale || 100) - 5) })}>A−</button>
+                      <strong>{uiPreferences.textScale || 100}%</strong>
+                      <button type="button" disabled={(uiPreferences.textScale || 100) >= 125} onClick={() => updateUiPreferences({ textScale: Math.min(125, (uiPreferences.textScale || 100) + 5) })}>A+</button>
+                    </div>
+                    <small>Ajusta o tamanho das letras do conteúdo.</small>
+                    <button className="appearance-reset" type="button" onClick={() => updateUiPreferences({ textScale: 100 })}>Restaurar tamanho padrão</button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </aside>
       {mobile && <div className="scrim" onClick={() => setMobile(false)} />}
@@ -1431,42 +1459,49 @@ export default function App() {
             <span className="prototype-pill">
               {cloudConnected ? 'SUPABASE CONECTADO' : 'AMBIENTE DE TESTE'}
             </span>
-            <div className="appearance-settings" ref={appearanceRef}>
-              <button className="icon-btn appearance-trigger" type="button" title="Ajustar tamanho das letras" aria-label="Ajustar tamanho das letras" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
-                <Settings2 size={18} />
-              </button>
-              {appearanceMenuOpen && (
-                <div className="appearance-menu">
-                  <b>Tamanho das letras</b>
-                  <div className="appearance-controls">
-                    <button type="button" disabled={(uiPreferences.textScale || 100) <= 85} onClick={() => updateUiPreferences({ textScale: Math.max(85, (uiPreferences.textScale || 100) - 5) })}>A−</button>
-                    <strong>{uiPreferences.textScale || 100}%</strong>
-                    <button type="button" disabled={(uiPreferences.textScale || 100) >= 125} onClick={() => updateUiPreferences({ textScale: Math.min(125, (uiPreferences.textScale || 100) + 5) })}>A+</button>
-                  </div>
-                  <small>Altera somente o conteúdo da página. Cabeçalho e identificação do WITAFARMA permanecem no tamanho original.</small>
-                  <button className="appearance-reset" type="button" onClick={() => updateUiPreferences({ textScale: 100 })}>Restaurar tamanho padrão</button>
+            {uiPreferences.navigation === 'side' && (
+              <>
+                <div className="appearance-settings" ref={appearanceRef}>
+                  <button className="icon-btn appearance-trigger" type="button" title="Configurações de aparência" aria-label="Configurações de aparência" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
+                    <Settings2 size={18} />
+                  </button>
+                  {appearanceMenuOpen && (
+                    <div className="appearance-menu">
+                      <b>Configurações de aparência</b>
+                      <button className="layout-switch btn secondary" type="button" onClick={() => { updateUiPreferences({ navigation: 'top' }); setAppearanceMenuOpen(false); }}>
+                        <Menu size={14} /> Usar menu superior
+                      </button>
+                      <div className="appearance-controls">
+                        <button type="button" disabled={(uiPreferences.textScale || 100) <= 85} onClick={() => updateUiPreferences({ textScale: Math.max(85, (uiPreferences.textScale || 100) - 5) })}>A−</button>
+                        <strong>{uiPreferences.textScale || 100}%</strong>
+                        <button type="button" disabled={(uiPreferences.textScale || 100) >= 125} onClick={() => updateUiPreferences({ textScale: Math.min(125, (uiPreferences.textScale || 100) + 5) })}>A+</button>
+                      </div>
+                      <small>Ajusta o tamanho das letras do conteúdo.</small>
+                      <button className="appearance-reset" type="button" onClick={() => updateUiPreferences({ textScale: 100 })}>Restaurar tamanho padrão</button>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-            <button
-              className="btn secondary layout-switch"
-              title="Alternar posição do menu"
-              onClick={() => updateUiPreferences({ navigation: uiPreferences.navigation === 'top' ? 'side' : 'top' })}
-            >
-              <Menu size={14} />
-              {uiPreferences.navigation === 'top' ? 'Menu lateral' : 'Menu superior'}
-            </button>
-            <div className="avatar">{(current.name || 'U').slice(0, 1).toUpperCase()}</div>
-            <span className="top-user">{current.name}</span>
-            <button
-              className="btn unit-switch-top"
-              onClick={() => setSession(v => ({ ...v, unit: null }))}
-            >
-              <Activity size={14} /> Trocar unidade
-            </button>
-            <button className="btn secondary top-logout" onClick={logoutSession}>
-              <LogOut size={15} /> Sair
-            </button>
+              </>
+            )}
+                        {uiPreferences.navigation === 'side' && (
+              <>
+                <button
+                  className="btn secondary layout-switch"
+                  title="Alternar posição do menu"
+                  onClick={() => updateUiPreferences({ navigation: 'top' })}
+                >
+                  <Menu size={14} /> Menu superior
+                </button>
+                <div className="avatar">{(current.name || 'U').slice(0, 1).toUpperCase()}</div>
+                <span className="top-user">{current.name}</span>
+                <button className="btn unit-switch-top" onClick={() => setSession(v => ({ ...v, unit: null }))}>
+                  <Activity size={14} /> Trocar unidade
+                </button>
+                <button className="btn secondary top-logout" onClick={logoutSession}>
+                  <LogOut size={15} /> Sair
+                </button>
+              </>
+            )}
           </div>
         </header>
         <div className="content" style={{ zoom: (uiPreferences.textScale || 100) / 100 }}>
