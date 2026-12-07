@@ -4,6 +4,7 @@ import {
   Plus,
   History,
   Settings2,
+  Settings,
   ShieldCheck,
   CheckCircle2,
   Clock3,
@@ -100,21 +101,21 @@ const save = (key, value) => {
 const stamp = () => new Date().toISOString();
 const dateBR = d => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR') : '—');
 function getUpcomingBirthdayReminders(users = []) {
-  const today = new Date();
-  today.setHours(12, 0, 0, 0);
+  const todayDate = new Date();
+  todayDate.setHours(12, 0, 0, 0);
   const targets = [
-    { date: today, message: 'Hoje é aniversário de' },
-    { date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2, 12), message: 'Daqui a dois dias é aniversário de' }
+    { date: todayDate, kind: 'today', message: 'Hoje é aniversário de' },
+    { date: new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 2, 12), kind: 'upcoming', message: 'Daqui a dois dias é aniversário de' }
   ];
   return users
-    .filter(user => user?.active !== false && /^\\d{4}-\\d{2}-\\d{2}$/.test(user?.birthDate || ''))
+    .filter(user => user?.active !== false && /^\d{4}-\d{2}-\d{2}$/.test(user?.birthDate || ''))
     .flatMap(user => {
       const [, month, day] = user.birthDate.split('-');
       const match = targets.find(target =>
         String(target.date.getMonth() + 1).padStart(2, '0') === month &&
         String(target.date.getDate()).padStart(2, '0') === day
       );
-      return match ? [{ id: user.id, name: user.name, message: match.message }] : [];
+      return match ? [{ id: user.id, name: user.name, kind: match.kind, message: match.message }] : [];
     });
 }
 
@@ -475,6 +476,7 @@ export default function App() {
   const [openNavGroup, setOpenNavGroup] = useState('');
   const [passageMenuOpen, setPassageMenuOpen] = useState(false);
   const [appearanceMenuOpen, setAppearanceMenuOpen] = useState(false);
+  const [dismissedBirthdayAlerts, setDismissedBirthdayAlerts] = useState(() => read('pp_birthday_dismissals_v1', {}));
 
   const hydratedRef = useRef(false);
   const noticesRef = useRef(notices);
@@ -528,6 +530,13 @@ export default function App() {
     setUiPreferences(next);
     save('pp_ui_preferences_' + current.id, next);
   }, [current?.id, current?.uiPreferences]);
+
+  const dismissBirthdayAlert = person => {
+    const key = today() + '-' + person.id;
+    const next = { ...dismissedBirthdayAlerts, [key]: true };
+    setDismissedBirthdayAlerts(next);
+    save('pp_birthday_dismissals_v1', next);
+  };
 
   const updateUiPreferences = patch => {
     const next = normalizeUiPreferences({ ...uiPreferences, ...patch });
@@ -1417,13 +1426,9 @@ export default function App() {
           </div>
           {uiPreferences.navigation === 'top' && (
             <div className="top-layout-tools">
-              <div className="top-layout-user">
-                <div className="avatar">{(current.name || 'U').slice(0, 1).toUpperCase()}</div>
-                <span title={current.name}>{current.name}</span>
-              </div>
               <div className="appearance-settings" ref={appearanceRef}>
                 <button className="icon-btn appearance-trigger" type="button" title="Configurações de aparência" aria-label="Configurações de aparência" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
-                  <Settings2 size={18} />
+                  <Settings size={18} />
                 </button>
                 {appearanceMenuOpen && (
                   <div className="appearance-menu">
@@ -1441,6 +1446,13 @@ export default function App() {
                   </div>
                 )}
               </div>
+              <div className="top-layout-user">
+                <div className="avatar">{(current.name || 'U').slice(0, 1).toUpperCase()}</div>
+                <span title={current.name}>{current.name}</span>
+              </div>
+              <button className="icon-btn top-layout-logout" title="Sair" aria-label="Sair" onClick={logoutSession}>
+                <LogOut size={17} />
+              </button>
             </div>
           )}
         </div>
@@ -1463,7 +1475,7 @@ export default function App() {
               <>
                 <div className="appearance-settings" ref={appearanceRef}>
                   <button className="icon-btn appearance-trigger" type="button" title="Configurações de aparência" aria-label="Configurações de aparência" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
-                    <Settings2 size={18} />
+                    <Settings size={18} />
                   </button>
                   {appearanceMenuOpen && (
                     <div className="appearance-menu">
@@ -1505,12 +1517,34 @@ export default function App() {
           </div>
         </header>
         <div className="content" style={{ zoom: (uiPreferences.textScale || 100) / 100 }}>
-          {getUpcomingBirthdayReminders(users).map(person => (
-            <div key={person.id} className="notice info compact" style={{ marginBottom: 8, borderLeft: '3px solid #7c9fc4', background: '#f5f8fc', color: '#334155', padding: '8px 12px', fontSize: 13 }}>
-              <span aria-hidden="true">🎂</span>
-              <span>{person.message} <strong>{person.name}</strong>.</span>
-            </div>
-          ))}
+          {getUpcomingBirthdayReminders(users).map(person => {
+            const dismissalKey = today() + '-' + person.id;
+            if (dismissedBirthdayAlerts[dismissalKey]) return null;
+            if (person.kind === 'today') {
+              return (
+                <section key={person.id} className="birthday-celebration" role="status">
+                  <button className="birthday-dismiss" type="button" title="Fechar aviso" aria-label="Fechar aviso de aniversário" onClick={() => dismissBirthdayAlert(person)}>
+                    <X size={18} />
+                  </button>
+                  <div className="birthday-celebration-icon" aria-hidden="true">🎉🎂</div>
+                  <div className="birthday-celebration-copy">
+                    <span className="birthday-kicker">UM DIA ESPECIAL NO WITAFARMA</span>
+                    <h2>Hoje é aniversário de {person.name}!</h2>
+                    <p>Parabéns pelo seu aniversário! Que Deus abençoe sua vida, ilumine seus caminhos e que este novo ciclo seja repleto de saúde, paz, alegrias e realizações.</p>
+                    <strong>Com carinho, equipe WITAFARMA ❤️</strong>
+                    <button className="birthday-confirm" type="button" onClick={() => dismissBirthdayAlert(person)}>Ok, obrigado!</button>
+                  </div>
+                </section>
+              );
+            }
+            return (
+              <div key={person.id} className="birthday-upcoming" role="status">
+                <span aria-hidden="true">🎂</span>
+                <span>{person.message} <strong>{person.name}</strong>.</span>
+                <button type="button" title="Dispensar aviso" aria-label={'Dispensar aviso de aniversário de ' + person.name} onClick={() => dismissBirthdayAlert(person)}><X size={15} /></button>
+              </div>
+            );
+          })}
           <div
             className="current-unit-banner"
             style={{
@@ -5631,7 +5665,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       </div>
 
       <div className="notice info">
-        <Settings2 size={18} />
+        <Settings size={18} />
         <div>
           <b>Sincronização e auditoria com Supabase</b>
           <span>
