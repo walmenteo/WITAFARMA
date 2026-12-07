@@ -70,7 +70,7 @@ export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
    try{
     const branding=await fetchCollection('witafarma_report_branding');
     const active=branding.find(x=>x.id==='institutional-logo');
-    if(alive){setReportLogo(active?.data?.dataUrl?{...active.data}:null);setLogoStatus(active?.data?.dataUrl?'Logotipo institucional carregado do Supabase':'Nenhum logotipo institucional personalizado cadastrado.');}
+    if(alive){setReportLogo(active?.dataUrl?active:null);setLogoStatus(active?.dataUrl?'Logotipo institucional carregado do Supabase':'Nenhum logotipo institucional personalizado cadastrado.');}
    }catch(error){if(alive)setLogoStatus('Não foi possível carregar a configuração do logotipo. Execute a migração 008 no Supabase.');}
   })();
   return()=>{alive=false};
