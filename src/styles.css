@@ -3113,3 +3113,99 @@ tr:last-child td {
   .validity-admin-actions .validity-admin-reset { grid-column: auto; }
   .validity-admin-actions p { min-height: 0; }
 }
+
+
+/* Controles contextuais do cabeçalho conforme o tipo de navegação */
+.app-shell.nav-top .sidebar-bottom > .user-mini,
+.app-shell.nav-top .sidebar-bottom > .cloud-status {
+  display: none;
+}
+.top-layout-tools {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  position: relative;
+}
+.top-layout-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 190px;
+}
+.top-layout-user > span {
+  color: #e7eef8;
+  font-size: 11px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-shell.nav-top .topbar {
+  height: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: transparent;
+}
+.app-shell.nav-top .topbar > .breadcrumb,
+.app-shell.nav-top .topbar > .top-right {
+  display: none;
+}
+.app-shell.nav-top .appearance-settings {
+  position: relative;
+}
+.app-shell.nav-top .appearance-trigger {
+  color: #dce6f5;
+  border: 1px solid rgba(180, 198, 220, .25);
+  background: #1a2c45;
+  width: 36px;
+  height: 36px;
+}
+.app-shell.nav-top .appearance-trigger:hover {
+  background: #29415f;
+  color: #fff;
+}
+.app-shell.nav-top .appearance-menu {
+  right: 0;
+  left: auto;
+  top: calc(100% + 10px);
+  z-index: 80;
+}
+.app-shell.nav-top .appearance-menu .layout-switch {
+  width: 100%;
+  justify-content: flex-start;
+  margin: 9px 0;
+}
+.app-shell.nav-top .sidebar-bottom {
+  margin: 0 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+@media (max-width: 900px) {
+  .app-shell.nav-top .topbar {
+    height: 0;
+    min-height: 0;
+  }
+  .app-shell.nav-top .topbar > .menu-toggle {
+    position: fixed;
+    top: 12px;
+    right: 12px;
+    z-index: 60;
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .app-shell.nav-top .sidebar-bottom {
+    width: 100%;
+    justify-content: flex-end;
+    margin: 8px 0 0;
+  }
+  .app-shell.nav-top .top-layout-user {
+    max-width: min(52vw, 190px);
+  }
+}
