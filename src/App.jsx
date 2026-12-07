@@ -99,6 +99,21 @@ const save = (key, value) => {
 };
 const stamp = () => new Date().toISOString();
 const dateBR = d => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR') : '—');
+function getUpcomingBirthdayReminders(users = []) {
+  const target = new Date();
+  target.setHours(12, 0, 0, 0);
+  target.setDate(target.getDate() + 2);
+  const month = String(target.getMonth() + 1).padStart(2, '0');
+  const day = String(target.getDate()).padStart(2, '0');
+  return users
+    .filter(user => user?.active !== false && /^\d{4}-\d{2}-\d{2}$/.test(user?.birthDate || ''))
+    .filter(user => {
+      const [, birthMonth, birthDay] = user.birthDate.split('-');
+      return birthMonth === month && birthDay === day;
+    })
+    .map(user => ({ id: user.id, name: user.name, date: user.birthDate }));
+}
+
 const timeBR = iso =>
   iso
     ? new Date(iso).toLocaleTimeString('pt-BR', {
@@ -1451,6 +1466,12 @@ export default function App() {
           </div>
         </header>
         <div className="content" style={{ zoom: (uiPreferences.textScale || 100) / 100 }}>
+          {getUpcomingBirthdayReminders(users).map(person => (
+            <div key={person.id} className="notice info compact" style={{ marginBottom: 8, borderLeft: '3px solid #7c9fc4', background: '#f5f8fc', color: '#334155', padding: '8px 12px', fontSize: 13 }}>
+              <span aria-hidden="true">🎂</span>
+              <span>Daqui a dois dias é aniversário de <strong>{person.name}</strong> ({dateBR(person.date)}).</span>
+            </div>
+          ))}
           <div
             className="current-unit-banner"
             style={{
@@ -4176,6 +4197,7 @@ function Detail({ record, current, sections, questions, onBack, onUpdate, onCont
     const receipt = { userId: current.id, name: current.name, at: stamp() };
     onUpdate(record.id, { status: 'received', receipt });
     setPassword('');
+    setBirthDate('');
     setError('');
     setEditingCommentId(null);
   };
@@ -5588,6 +5610,7 @@ function UsersPage({ users, setUsers, current }) {
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [role, setRole] = useState('assistant');
   const [error, setError] = useState('');
 
@@ -5595,6 +5618,7 @@ function UsersPage({ users, setUsers, current }) {
   const [editName, setEditName] = useState('');
   const [editUsername, setEditUsername] = useState('');
   const [editRole, setEditRole] = useState('assistant');
+  const [editBirthDate, setEditBirthDate] = useState('');
   const [editActive, setEditActive] = useState(true);
   const [editError, setEditError] = useState('');
 
@@ -5614,6 +5638,7 @@ function UsersPage({ users, setUsers, current }) {
         name: name.trim(),
         username: username.trim(),
         password,
+        birthDate: birthDate || null,
         role,
         active: true,
         mustChangePassword: password === UNIVERSAL_RESET_PASSWORD
@@ -5630,6 +5655,7 @@ function UsersPage({ users, setUsers, current }) {
     setEditName(u.name);
     setEditUsername(u.username);
     setEditRole(u.role);
+    setEditBirthDate(u.birthDate || '');
     setEditActive(!!u.active);
     setEditError('');
   };
@@ -5656,6 +5682,7 @@ function UsersPage({ users, setUsers, current }) {
           name: editName.trim(),
           username: isMainAdmin ? 'admin' : editUsername.trim(),
           role: isMainAdmin ? 'admin' : editRole,
+          birthDate: editBirthDate || null,
           active: u.id === current.id ? true : editActive
         };
       })
@@ -5714,6 +5741,9 @@ function UsersPage({ users, setUsers, current }) {
                 placeholder="Mínimo de 6 caracteres"
               />
             </Field>
+            <Field label="Data de aniversário (opcional)">
+              <input type="date" value={birthDate} onChange={e => setBirthDate(e.target.value)} />
+            </Field>
             <Field label="Perfil">
               <select value={role} onChange={e => setRole(e.target.value)}>
                 <option value="assistant">Auxiliar</option>
@@ -5739,6 +5769,9 @@ function UsersPage({ users, setUsers, current }) {
                   disabled={editingId === 'u-admin'}
                   onChange={e => setEditUsername(e.target.value)}
                 />
+              </Field>
+              <Field label="Data de aniversário (opcional)">
+                <input type="date" value={editBirthDate} onChange={e => setEditBirthDate(e.target.value)} />
               </Field>
               <Field label="Perfil">
                 <select
