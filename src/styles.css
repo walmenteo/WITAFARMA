@@ -3227,6 +3227,19 @@ tr:last-child td {
   border: 1px solid #d9e8f5; border-left: 4px solid #6b9bc4; border-radius: 10px;
   background: #f5f9fd; color: #3b5874; font-size: 13px;
 }
+.birthday-today-notice {
+  display: flex; align-items: center; gap: 12px; margin: 0 0 16px; padding: 14px 17px;
+  border: 1px solid #f0d99f; border-left: 5px solid #d6a443; border-radius: 11px;
+  background: linear-gradient(105deg, #fff9eb 0%, #fffdf7 100%);
+  box-shadow: 0 2px 8px rgba(130, 92, 27, .07); color: #70521f; font-size: 15px;
+}
+.birthday-today-notice > span { flex: none; font-size: 24px; }
+.birthday-today-notice > strong { flex: 1; font-size: 15px; }
+.birthday-today-notice > button {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px;
+  border: 0; border-radius: 8px; background: transparent; color: #8a744d; cursor: pointer;
+}
+.birthday-today-notice > button:hover { background: rgba(130, 92, 27, .09); color: #684b1d; }
 .birthday-upcoming > span:first-child { font-size: 19px; }
 .birthday-upcoming > span:nth-child(2) { flex: 1; }
 .birthday-upcoming > button, .birthday-dismiss {
