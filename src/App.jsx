@@ -474,6 +474,7 @@ export default function App() {
   const [selected, setSelected] = useState(null);
   const [mobile, setMobile] = useState(false);
   const [openNavGroup, setOpenNavGroup] = useState('');
+  const [auditSubmenuOpen, setAuditSubmenuOpen] = useState(false);
   const [passageMenuOpen, setPassageMenuOpen] = useState(false);
   const [appearanceMenuOpen, setAppearanceMenuOpen] = useState(false);
   const [dismissedBirthdayAlerts, setDismissedBirthdayAlerts] = useState(() => read('pp_birthday_dismissals_v1', {}));
@@ -831,7 +832,7 @@ export default function App() {
       setMobile(false);
       return;
     }
-    if ((p === 'settings' || p === 'users' || p === 'audit' || p === 'auditoria-farmaceutica' || p === 'validity-settings') && !pharmacist) {
+    if ((p === 'settings' || p === 'users' || p === 'audit' || p === 'auditoria-farmaceutica' || p === 'auditoria-config' || p === 'auditoria-dashboard' || p === 'auditoria-historico' || p === 'validity-settings') && !pharmacist) {
       setPage('dashboard');
       setSelected(null);
       setMobile(false);
@@ -1391,7 +1392,23 @@ export default function App() {
               </button>
               {openNavGroup === 'management' && (
                 <div className="nav-submenu">
-                  <NavItem icon={<ClipboardList />} label="Auditoria Farmacêutica" active={page === 'auditoria-farmaceutica'} onClick={() => nav('auditoria-farmaceutica')} />
+                  <button
+                    type="button"
+                    className={`nav-group-toggle audit-nav-toggle ${auditSubmenuOpen ? 'expanded' : ''} ${['auditoria-farmaceutica','auditoria-config','auditoria-dashboard','auditoria-historico'].includes(page) ? 'section-active' : ''}`}
+                    aria-expanded={auditSubmenuOpen}
+                    onClick={() => setAuditSubmenuOpen(value => !value)}
+                  >
+                    <ClipboardList size={16} />
+                    <span>Auditoria Farmacêutica</span>
+                    <ChevronDown className="nav-group-chevron" size={15} />
+                  </button>
+                  {auditSubmenuOpen && (
+                    <div className="nav-nested">
+                      <NavItem icon={<Settings2 />} label="Configuração da auditoria" active={['auditoria-farmaceutica','auditoria-config'].includes(page)} onClick={() => nav('auditoria-config')} />
+                      <NavItem icon={<Activity />} label="Dashboard" active={page === 'auditoria-dashboard'} onClick={() => nav('auditoria-dashboard')} />
+                      <NavItem icon={<History />} label="Histórico" active={page === 'auditoria-historico'} onClick={() => nav('auditoria-historico')} />
+                    </div>
+                  )}
                   <NavItem icon={<ShieldCheck />} label="Auditoria" active={page === 'audit'} onClick={() => nav('audit')} />
                   <NavItem icon={<Settings2 />} label="Gestão de perguntas" active={page === 'settings'} onClick={() => nav('settings')} />
                   <NavItem icon={<Users />} label="Usuários e acessos" active={page === 'users'} onClick={() => nav('users')} />
@@ -1741,8 +1758,14 @@ export default function App() {
           {page === 'users' && pharmacist && (
             <UsersPage users={users} setUsers={persistUsers} current={current} />
           )}
-          {page === 'auditoria-farmaceutica' && pharmacist && <AuditoriaFarmaceutica currentUser={current} />}
-          {page === 'iniciar-auditoria' && pharmacist && <AuditoriaFarmaceutica currentUser={current} mode="start" onBack={() => nav('auditoria-farmaceutica')} />}
+          {['auditoria-farmaceutica','auditoria-config','auditoria-dashboard','auditoria-historico'].includes(page) && pharmacist && (
+            <AuditoriaFarmaceutica
+              key={page}
+              currentUser={current}
+              initialTab={page === 'auditoria-dashboard' ? 'dashboard' : page === 'auditoria-historico' ? 'history' : 'modalities'}
+            />
+          )}
+          {page === 'iniciar-auditoria' && pharmacist && <AuditoriaFarmaceutica currentUser={current} mode="start" onBack={() => nav('auditoria-config')} />}
           {page === 'audit' && pharmacist && (
             <Audit
               records={unitRecords}
@@ -1788,7 +1811,10 @@ function pageTitle(p, kind = 'standard') {
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
       audit: 'Auditoria',
-      'auditoria-farmaceutica': 'Auditoria Farmacêutica',
+      'auditoria-farmaceutica': 'Configuração da auditoria',
+      'auditoria-config': 'Configuração da auditoria',
+      'auditoria-dashboard': 'Dashboard da Auditoria Farmacêutica',
+      'auditoria-historico': 'Histórico da Auditoria Farmacêutica',
       'iniciar-auditoria': 'Iniciar auditoria',
       validity: 'Painel de validades',
       'validity-register': 'Cadastrar lote',
