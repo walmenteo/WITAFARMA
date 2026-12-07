@@ -56,8 +56,8 @@ const css={
 const Field=({label,children})=><label style={css.label}><span>{label}</span>{children}</label>;
 const Btn=({children,onClick,primary=false,disabled=false})=><button disabled={disabled} onClick={onClick} style={{...css.button,...(primary?css.primary:{}),opacity:disabled ? 0.5 : 1}}>{children}</button>;
 
-export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack}){
- const [data,setData]=useState(seed),[cloudReady,setCloudReady]=useState(false),[syncStatus,setSyncStatus]=useState('Conectando ao banco...'),[tab,setTab]=useState(mode==='start'?'start':'modalities'),[activeId,setActiveId]=useState(''),[selectedAssetId,setSelectedAssetId]=useState('');
+export function AuditoriaFarmaceutica({currentUser, mode='manage', onBack, initialTab='modalities'}){
+ const [data,setData]=useState(seed),[cloudReady,setCloudReady]=useState(false),[syncStatus,setSyncStatus]=useState('Conectando ao banco...'),[tab,setTab]=useState(mode==='start'?'start':initialTab),[activeId,setActiveId]=useState(''),[selectedAssetId,setSelectedAssetId]=useState('');
  const [modName,setModName]=useState(''),[modDesc,setModDesc]=useState(''),[editMod,setEditMod]=useState(null);
  const [qText,setQText]=useState(''),[qCategory,setQCategory]=useState(''),[editQ,setEditQ]=useState(null);
  const [assetSector,setAssetSector]=useState(''),[assetName,setAssetName]=useState(''),[assetCode,setAssetCode]=useState(''),[editingAssetId,setEditingAssetId]=useState(null);
