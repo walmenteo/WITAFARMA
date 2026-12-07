@@ -4,7 +4,7 @@ import {
   Plus,
   History,
   Settings2,
-  Settings,
+  Cog,
   ShieldCheck,
   CheckCircle2,
   Clock3,
@@ -1428,7 +1428,7 @@ export default function App() {
             <div className="top-layout-tools">
               <div className="appearance-settings" ref={appearanceRef}>
                 <button className="icon-btn appearance-trigger" type="button" title="Configurações de aparência" aria-label="Configurações de aparência" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
-                  <Settings size={18} />
+                  <Cog size={18} />
                 </button>
                 {appearanceMenuOpen && (
                   <div className="appearance-menu">
@@ -1475,7 +1475,7 @@ export default function App() {
               <>
                 <div className="appearance-settings" ref={appearanceRef}>
                   <button className="icon-btn appearance-trigger" type="button" title="Configurações de aparência" aria-label="Configurações de aparência" aria-expanded={appearanceMenuOpen} onClick={() => setAppearanceMenuOpen(value => !value)}>
-                    <Settings size={18} />
+                    <Cog size={18} />
                   </button>
                   {appearanceMenuOpen && (
                     <div className="appearance-menu">
@@ -5665,7 +5665,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       </div>
 
       <div className="notice info">
-        <Settings size={18} />
+        <Cog size={18} />
         <div>
           <b>Sincronização e auditoria com Supabase</b>
           <span>
