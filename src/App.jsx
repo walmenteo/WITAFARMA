@@ -100,18 +100,22 @@ const save = (key, value) => {
 const stamp = () => new Date().toISOString();
 const dateBR = d => (d ? new Date(`${d}T12:00:00`).toLocaleDateString('pt-BR') : '—');
 function getUpcomingBirthdayReminders(users = []) {
-  const target = new Date();
-  target.setHours(12, 0, 0, 0);
-  target.setDate(target.getDate() + 2);
-  const month = String(target.getMonth() + 1).padStart(2, '0');
-  const day = String(target.getDate()).padStart(2, '0');
+  const today = new Date();
+  today.setHours(12, 0, 0, 0);
+  const targets = [
+    { date: today, message: 'Hoje é aniversário de' },
+    { date: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 2, 12), message: 'Daqui a dois dias é aniversário de' }
+  ];
   return users
-    .filter(user => user?.active !== false && /^\d{4}-\d{2}-\d{2}$/.test(user?.birthDate || ''))
-    .filter(user => {
-      const [, birthMonth, birthDay] = user.birthDate.split('-');
-      return birthMonth === month && birthDay === day;
-    })
-    .map(user => ({ id: user.id, name: user.name, date: user.birthDate }));
+    .filter(user => user?.active !== false && /^\\d{4}-\\d{2}-\\d{2}$/.test(user?.birthDate || ''))
+    .flatMap(user => {
+      const [, month, day] = user.birthDate.split('-');
+      const match = targets.find(target =>
+        String(target.date.getMonth() + 1).padStart(2, '0') === month &&
+        String(target.date.getDate()).padStart(2, '0') === day
+      );
+      return match ? [{ id: user.id, name: user.name, message: match.message }] : [];
+    });
 }
 
 const timeBR = iso =>
@@ -1469,7 +1473,7 @@ export default function App() {
           {getUpcomingBirthdayReminders(users).map(person => (
             <div key={person.id} className="notice info compact" style={{ marginBottom: 8, borderLeft: '3px solid #7c9fc4', background: '#f5f8fc', color: '#334155', padding: '8px 12px', fontSize: 13 }}>
               <span aria-hidden="true">🎂</span>
-              <span>Daqui a dois dias é aniversário de <strong>{person.name}</strong> ({dateBR(person.date)}).</span>
+              <span>{person.message} <strong>{person.name}</strong>.</span>
             </div>
           ))}
           <div
