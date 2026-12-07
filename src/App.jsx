@@ -919,10 +919,24 @@ export default function App() {
     const target = noticesRef.current.find(n => n.id === noticeId);
     if (!target || target.authorId !== current.id) return;
 
+    const closedAt = stamp();
+    const targetSnapshot = users
+      .filter(u => u.active !== false && (target.audience !== 'aux' || isAuxRole(u.role)))
+      .map(u => ({
+        userId: u.id,
+        userName: u.name,
+        role: roleLabel(u.role),
+        readAt: (target.readBy || []).find(entry => entry.userId === u.id)?.readAt || null
+      }));
     const updatedNotice = normalizeNotice({
       ...target,
       active: false,
-      closedAt: stamp()
+      archived: true,
+      archivedAt: closedAt,
+      closedAt,
+      archivedBy: current.id,
+      archivedByName: current.name,
+      targetSnapshot
     });
 
     const nextList = noticesRef.current.map(n => (n.id === noticeId ? updatedNotice : n));
@@ -931,6 +945,27 @@ export default function App() {
 
     if (hydratedRef.current) {
       await upsertItem('pp_notices', updatedNotice).catch(() => {});
+    }
+  };
+
+  const deleteArchivedNotice = async noticeId => {
+    if (!admin || !noticeId) return;
+    const target = noticesRef.current.find(n => n.id === noticeId);
+    if (!target || !(target.archived || target.archivedAt || (target.active === false && target.closedAt))) return;
+    const nextList = noticesRef.current.filter(n => n.id !== noticeId);
+    setNotices(nextList);
+    save(KEYS.notices, nextList);
+    if (hydratedRef.current) await deleteItem('pp_notices', noticeId).catch(() => {});
+  };
+
+  const deleteAllArchivedNotices = async () => {
+    if (!admin) return;
+    const nextList = noticesRef.current.filter(n => !(n.archived || n.archivedAt || (n.active === false && n.closedAt)));
+    const removed = noticesRef.current.filter(n => !nextList.some(item => item.id === n.id));
+    setNotices(nextList);
+    save(KEYS.notices, nextList);
+    if (hydratedRef.current) {
+      await Promise.all(removed.map(n => deleteItem('pp_notices', n.id).catch(() => {})));
     }
   };
 
@@ -1287,6 +1322,7 @@ export default function App() {
                   </div>
                 )}
                 <NavItem icon={<MessageSquare />} label={unreadMessages ? `Mensagens (${unreadMessages})` : 'Mensagens'} active={page === 'messages'} onClick={() => nav('messages')} />
+                <NavItem icon={<FileText />} label="Avisos Arquivados" active={page === 'notice-archive'} onClick={() => nav('notice-archive')} />
                 <NavItem icon={<Package />} label="Caderno de Perdas" active={false} onClick={() => nav('losses')} />
                 {pharmacist && <NavItem icon={<ClipboardCheck />} label="Iniciar Auditoria" active={page === 'iniciar-auditoria'} onClick={() => nav('iniciar-auditoria')} />}
               </div>
@@ -1552,6 +1588,17 @@ export default function App() {
               setMessages={persistMessages}
             />
           )}
+          {page === 'notice-archive' && (
+            <ArchivedNoticesPage
+              notices={notices}
+              users={users}
+              currentUser={current}
+              isAdmin={admin}
+              isPharmacist={current?.role === 'pharmacist' || current?.role === 'farmaceutico'}
+              onDeleteOne={deleteArchivedNotice}
+              onDeleteAll={deleteAllArchivedNotices}
+            />
+          )}
           {page === 'detail' && selected && (
             <Detail
               record={unitRecords.find(r => r.id === selected.id) || selected}
@@ -1632,6 +1679,7 @@ function pageTitle(p, kind = 'standard') {
       inbox: 'Receber plantão',
       history: 'Histórico',
       messages: 'Mensagens',
+      'notice-archive': 'Avisos Arquivados',
       detail: 'Detalhes da passagem',
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
@@ -2189,6 +2237,186 @@ function NoticeBoard({
     </div>
   );
 }
+function ArchivedNoticesPage({
+  notices = [],
+  users = [],
+  currentUser,
+  isAdmin = false,
+  isPharmacist = false,
+  onDeleteOne,
+  onDeleteAll
+}) {
+  const [query, setQuery] = useState('');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const archived = notices
+    .filter(n => n.archived || n.archivedAt || (n.active === false && n.closedAt))
+    .sort((a, b) => String(b.archivedAt || b.closedAt || b.createdAt || '').localeCompare(String(a.archivedAt || a.closedAt || a.createdAt || '')));
+  const normalizedQuery = query.trim().toLocaleLowerCase('pt-BR');
+  const filtered = archived.filter(n => {
+    const haystack = [n.title, n.body, n.authorName, n.audience === 'aux' ? 'auxiliares' : 'geral']
+      .filter(Boolean).join(' ').toLocaleLowerCase('pt-BR');
+    const publishedDate = String(n.createdAt || '').slice(0, 10);
+    return (!normalizedQuery || haystack.includes(normalizedQuery)) &&
+      (!dateFrom || publishedDate >= dateFrom) &&
+      (!dateTo || publishedDate <= dateTo);
+  });
+  const selected = filtered.find(n => n.id === selectedId) || null;
+  const formatDate = value => value ? new Date(value).toLocaleString('pt-BR') : '—';
+  const snapshotFor = notice => {
+    if (Array.isArray(notice.targetSnapshot) && notice.targetSnapshot.length) {
+      return notice.targetSnapshot.map(person => ({
+        id: person.userId,
+        name: person.userName,
+        role: person.role,
+        readAt: person.readAt
+      }));
+    }
+    const readMap = new Map((notice.readBy || []).map(entry => [entry.userId, entry]));
+    return users
+      .filter(u => u.active !== false && (notice.audience !== 'aux' || isAuxRole(u.role)))
+      .map(u => ({
+        id: u.id,
+        name: u.name,
+        role: roleLabel(u.role),
+        readAt: readMap.get(u.id)?.readAt || null
+      }));
+  };
+  const deleteOne = notice => {
+    if (!isAdmin || !notice) return;
+    if (window.confirm(`Excluir definitivamente o aviso “${notice.title || 'Sem título'}” do arquivo?`)) {
+      onDeleteOne?.(notice.id);
+      if (selectedId === notice.id) setSelectedId(null);
+    }
+  };
+  const deleteAll = () => {
+    if (!isAdmin || !archived.length) return;
+    if (window.confirm(`Confirma excluir definitivamente os ${archived.length} avisos arquivados? Os avisos ativos não serão alterados.`)) {
+      onDeleteAll?.();
+      setSelectedId(null);
+    }
+  };
+
+  return (
+    <div className="page-stack">
+      <Heading
+        eyebrow="COMUNICADOS"
+        title="Avisos Arquivados"
+        description="Consulte comunicados encerrados. Pesquise por título, conteúdo, palavra-chave ou período."
+        action={isAdmin && archived.length > 0 ? (
+          <button className="btn danger" type="button" onClick={deleteAll}>
+            <Trash2 size={15} /> Excluir todos
+          </button>
+        ) : null}
+      />
+      <section className="panel" style={{ display: 'grid', gap: 14 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 2fr) repeat(2, minmax(150px, 1fr))', gap: 10 }}>
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span>Pesquisar</span>
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Título, palavra-chave ou conteúdo..." />
+          </label>
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span>De</span>
+            <input type="date" value={dateFrom} onChange={e => setDateFrom(e.target.value)} />
+          </label>
+          <label style={{ display: 'grid', gap: 5 }}>
+            <span>Até</span>
+            <input type="date" value={dateTo} onChange={e => setDateTo(e.target.value)} />
+          </label>
+        </div>
+        <div className="muted" style={{ fontSize: 13 }}>
+          {filtered.length} de {archived.length} aviso(s) encontrado(s). A pesquisa está disponível para todos os perfis.
+        </div>
+      </section>
+      {filtered.length === 0 ? (
+        <section className="panel empty-state">
+          <FileText size={28} />
+          <b>Nenhum aviso arquivado encontrado.</b>
+          <span>Quando um aviso for encerrado, ele ficará disponível aqui para consulta.</span>
+        </section>
+      ) : (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 360px), 1fr))', gap: 14, alignItems: 'start' }}>
+          <section className="panel" style={{ display: 'grid', gap: 8 }}>
+            <h2 style={{ marginTop: 0 }}>Comunicados encontrados</h2>
+            {filtered.map(notice => (
+              <button
+                key={notice.id}
+                type="button"
+                onClick={() => setSelectedId(notice.id)}
+                style={{
+                  textAlign: 'left', padding: 12, borderRadius: 10,
+                  border: selectedId === notice.id ? '2px solid #2563eb' : '1px solid #dbe3ee',
+                  background: selectedId === notice.id ? '#eff6ff' : '#fff',
+                  cursor: 'pointer', display: 'grid', gap: 5, color: 'inherit'
+                }}
+              >
+                <strong>{notice.title || 'Aviso sem título'}</strong>
+                <span style={{ fontSize: 12, color: '#64748b' }}>
+                  Publicado em {formatDate(notice.createdAt)} · {notice.audience === 'aux' ? 'Auxiliares' : 'Todos'}
+                </span>
+                <span style={{ fontSize: 13, color: '#475569' }}>
+                  {String(notice.body || '').slice(0, 150)}{String(notice.body || '').length > 150 ? '…' : ''}
+                </span>
+              </button>
+            ))}
+          </section>
+          {selected && (
+            <section className="panel" style={{ display: 'grid', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+                <div>
+                  <span className="notice-pill">AVISO ARQUIVADO</span>
+                  <h2 style={{ margin: '8px 0' }}>{selected.title || 'Aviso sem título'}</h2>
+                </div>
+                {isAdmin && (
+                  <button className="btn danger-outline" type="button" onClick={() => deleteOne(selected)}>
+                    <Trash2 size={15} /> Excluir
+                  </button>
+                )}
+              </div>
+              <div className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
+                Publicado por {selected.authorName || '—'} · {formatDate(selected.createdAt)}<br />
+                Público-alvo: {selected.audience === 'aux' ? 'Somente auxiliares' : 'Todos os usuários'}<br />
+                Encerrado em {formatDate(selected.archivedAt || selected.closedAt)}
+              </div>
+              <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65, padding: 14, borderRadius: 9, background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                {selected.body || 'Sem conteúdo.'}
+              </div>
+              {isPharmacist && (
+                <div>
+                  <h3>Confirmações de leitura</h3>
+                  {(() => {
+                    const people = snapshotFor(selected);
+                    const read = people.filter(person => person.readAt);
+                    const pending = people.filter(person => !person.readAt);
+                    return (
+                      <>
+                        <p className="muted" style={{ fontSize: 13 }}>
+                          {read.length} confirmaram · {pending.length} não confirmaram · {people.length} destinatário(s) no encerramento.
+                        </p>
+                        <div className="notice-tracking-columns">
+                          <div className="notice-col read">
+                            <b>Visualizaram ({read.length})</b>
+                            {read.length ? <ul>{read.map(person => <li key={person.id}><span>{person.name}</span><small>{formatDate(person.readAt)}</small></li>)}</ul> : <span className="muted">Ninguém confirmou.</span>}
+                          </div>
+                          <div className="notice-col pending">
+                            <b>Não visualizaram ({pending.length})</b>
+                            {pending.length ? <ul>{pending.map(person => <li key={person.id}><span>{person.name}</span><small>{person.role || 'Destinatário'}</small></li>)}</ul> : <span className="ok-all">Todos confirmaram leitura.</span>}
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+            </section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Dashboard({
   stats,
   records,
