@@ -97,6 +97,12 @@ button {
   border-left: 1px solid #3b526f;
 }
 .nav-submenu .nav-item { width: 100%; }
+.audit-nav-toggle { min-height: 38px; padding: 0 10px; border-color: transparent; background: transparent; font-size: 12px; }
+.audit-nav-toggle:hover,
+.audit-nav-toggle.expanded,
+.audit-nav-toggle.section-active { background: #203653; border-color: #3b6389; }
+.audit-nav-toggle .nav-group-chevron { margin-left: auto; }
+.nav-nested .nav-item { min-height: 36px; font-size: 12px; }
 .app-shell.nav-top .primary-navigation { flex: 1 1 auto; }
 .app-shell.nav-top .nav-submenu {
   position: absolute;
