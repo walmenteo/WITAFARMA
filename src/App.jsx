@@ -2897,11 +2897,12 @@ function PassageWizard({
 
   const activeQuestions = questions.filter(q => {
     const normalizedQ = normalizeQuestionItem(q);
-    if (isPharmacistPassage) {
-      return normalizedQ.audience === 'pharmacist';
-    }
+    if (isPharmacistPassage) return normalizedQ.audience === 'pharmacist';
     if (normalizedQ.audience === 'pharmacist') return false;
     return !normalizedQ.scope || normalizedQ.scope === 'both' || normalizedQ.scope === unit;
+  }).sort((a,b) => {
+    const key = isPharmacistPassage ? 'orderPharmacist' : unit === 'central' ? 'orderCentral' : 'orderSurgery';
+    return Number(a[key] ?? 999999) - Number(b[key] ?? 999999);
   });
 
   const [orders, setOrders] = useState(initialData?.orders || []);
@@ -4935,10 +4936,26 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
   const [editPqJustificationNaoRequired, setEditPqJustificationNaoRequired] = useState(false);
   const [editPqDay, setEditPqDay] = useState(false);
   const [editPqNight, setEditPqNight] = useState(false);
+  const [activeQuestionTab, setActiveQuestionTab] = useState('central');
+  const [draggedQuestionId, setDraggedQuestionId] = useState(null);
 
   const normalizedAllQuestions = questions.map(normalizeQuestionItem);
   const auxiliaryQuestions = normalizedAllQuestions.filter(q => q.audience !== 'pharmacist');
   const pharmacistQuestions = normalizedAllQuestions.filter(q => q.audience === 'pharmacist');
+  const auxiliaryTabScope = activeQuestionTab === 'central' ? 'central' : 'surgery';
+  const visibleAuxiliaryQuestions = auxiliaryQuestions.filter(q => !q.scope || q.scope === 'both' || q.scope === auxiliaryTabScope).sort((a,b) => Number(a[activeQuestionTab === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999) - Number(b[activeQuestionTab === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999));
+  const visiblePharmacistQuestions = [...pharmacistQuestions].sort((a,b) => Number(a.orderPharmacist ?? 999999) - Number(b.orderPharmacist ?? 999999));
+  const reorderQuestions = (draggedId, targetId, context) => {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const scopeKey = context === 'central' ? 'orderCentral' : context === 'surgery' ? 'orderSurgery' : 'orderPharmacist';
+    const visible = context === 'pharmacist' ? [...pharmacistQuestions].sort((a,b) => Number(a[scopeKey] ?? 999999) - Number(b[scopeKey] ?? 999999)) : auxiliaryQuestions.filter(q => !q.scope || q.scope === 'both' || q.scope === context).sort((a,b) => Number(a[scopeKey] ?? 999999) - Number(b[scopeKey] ?? 999999));
+    const from = visible.findIndex(q => q.id === draggedId), to = visible.findIndex(q => q.id === targetId);
+    if (from < 0 || to < 0) return;
+    const reordered = [...visible], [moved] = reordered.splice(from, 1);
+    reordered.splice(to, 0, moved);
+    const positions = new Map(reordered.map((q,index) => [q.id,index+1]));
+    setQuestions(normalizedAllQuestions.map(q => positions.has(q.id) ? {...q,[scopeKey]:positions.get(q.id)} : q));
+  };
 
   const addSection = () => {
     if (!title.trim() || !field.trim()) return;
@@ -5371,16 +5388,21 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
         </section>
 
         <div className="wizard-stack">
-          {/* CATEGORIA 1: PERGUNTAS PARA AUXILIARES */}
-          <section className="panel form-panel">
-            <h2>Perguntas para Auxiliares</h2>
-            <p className="muted">
-              Administração independente das perguntas destinadas exclusivamente aos auxiliares.
-            </p>
+          <div className="question-management-tabs" role="tablist" aria-label="Categorias de perguntas">
+            <button type="button" role="tab" aria-selected={activeQuestionTab === 'central'} className={activeQuestionTab === 'central' ? 'active' : ''} onClick={() => setActiveQuestionTab('central')}>Perguntas Farmácia Central</button>
+            <button type="button" role="tab" aria-selected={activeQuestionTab === 'surgery'} className={activeQuestionTab === 'surgery' ? 'active' : ''} onClick={() => setActiveQuestionTab('surgery')}>Perguntas Farmácia CCO</button>
+            <button type="button" role="tab" aria-selected={activeQuestionTab === 'pharmacist'} className={activeQuestionTab === 'pharmacist' ? 'active' : ''} onClick={() => setActiveQuestionTab('pharmacist')}>Perguntas Farmacêuticos</button>
+          </div>
+          {/* PERGUNTAS POR UNIDADE E PERFIL */}
+          {activeQuestionTab !== 'pharmacist' && <section className="panel form-panel">
+            <h2>{activeQuestionTab === 'central' ? 'Perguntas da Farmácia Central' : 'Perguntas da Farmácia CCO'}</h2>
+            <p className="muted">Perguntas dos auxiliares desta unidade. Itens marcados como “Ambas as farmácias” aparecem nas duas abas.</p>
             <div className="stack-list">
-              {auxiliaryQuestions.length ? (
-                auxiliaryQuestions.map(q => (
-                  <div className="config-item" key={q.id}>
+              {visibleAuxiliaryQuestions.length ? (
+                visibleAuxiliaryQuestions.map((q,index) => (
+                  <div className="config-item question-sort-item" key={q.id} draggable onDragStart={() => setDraggedQuestionId(q.id)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderQuestions(draggedQuestionId,q.id,auxiliaryTabScope); setDraggedQuestionId(null); }} onDragEnd={() => setDraggedQuestionId(null)}>
+                    <span className="question-order-grip" title="Arraste para reorganizar"><GripVertical size={17} /></span>
+                    <span className="question-order-number">{index+1}</span>
                     <div>
                       <b>{q.title}</b>
                       <small>
@@ -5406,7 +5428,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                   </div>
                 ))
               ) : (
-                <p className="muted">Nenhuma pergunta cadastrada para Auxiliares.</p>
+                <p className="muted">Nenhuma pergunta cadastrada para esta farmácia.</p>
               )}
             </div>
 
@@ -5459,7 +5481,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
             )}
 
             <div className="add-box">
-              <h3>Adicionar pergunta para Auxiliares</h3>
+              <h3>Adicionar pergunta para {activeQuestionTab === 'central' ? 'Farmácia Central' : 'Farmácia CCO'}</h3>
               <Field label="Enunciado">
                 <input
                   value={qTitle}
@@ -5502,10 +5524,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                 <Plus size={16} /> Adicionar pergunta (Auxiliar)
               </button>
             </div>
-          </section>
+          </section>}
 
-          {/* CATEGORIA 2: PERGUNTAS PARA FARMACÊUTICOS */}
-          <section className="panel form-panel">
+          {/* PERGUNTAS PARA FARMACÊUTICOS */}
+          {activeQuestionTab === 'pharmacist' && <section className="panel form-panel">
             <div className="panel-head">
               <div>
                 <h2>Perguntas para Farmacêuticos</h2>
@@ -5527,8 +5549,10 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
 
             <div className="stack-list">
               {pharmacistQuestions.length ? (
-                pharmacistQuestions.map(q => (
-                  <div className="config-item" key={q.id}>
+                visiblePharmacistQuestions.map((q,index) => (
+                  <div className="config-item question-sort-item" key={q.id} draggable onDragStart={() => setDraggedQuestionId(q.id)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderQuestions(draggedQuestionId,q.id,'pharmacist'); setDraggedQuestionId(null); }} onDragEnd={() => setDraggedQuestionId(null)}>
+                    <span className="question-order-grip" title="Arraste para reorganizar"><GripVertical size={17} /></span>
+                    <span className="question-order-number">{index+1}</span>
                     <div>
                       <b>{q.title}</b>
                       <small>
@@ -5696,7 +5720,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                 <Plus size={16} /> Adicionar pergunta (Farmacêutico)
               </button>
             </div>
-          </section>
+          </section>}
         </div>
       </div>
 
