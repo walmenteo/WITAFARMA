@@ -5390,8 +5390,8 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
 
         <div className="wizard-stack">
           <div className="question-management-tabs" role="tablist" aria-label="Categorias de perguntas">
-            <button type="button" role="tab" aria-selected={activeQuestionTab === 'central'} className={activeQuestionTab === 'central' ? 'active' : ''} onClick={() => setActiveQuestionTab('central')}>Perguntas Farmácia Central</button>
-            <button type="button" role="tab" aria-selected={activeQuestionTab === 'surgery'} className={activeQuestionTab === 'surgery' ? 'active' : ''} onClick={() => setActiveQuestionTab('surgery')}>Perguntas Farmácia CCO</button>
+            <button type="button" role="tab" aria-selected={activeQuestionTab === 'central'} className={activeQuestionTab === 'central' ? 'active' : ''} onClick={() => { setActiveQuestionTab('central'); setQScope('central'); }}>Perguntas Farmácia Central</button>
+            <button type="button" role="tab" aria-selected={activeQuestionTab === 'surgery'} className={activeQuestionTab === 'surgery' ? 'active' : ''} onClick={() => { setActiveQuestionTab('surgery'); setQScope('surgery'); }}>Perguntas Farmácia CCO</button>
             <button type="button" role="tab" aria-selected={activeQuestionTab === 'pharmacist'} className={activeQuestionTab === 'pharmacist' ? 'active' : ''} onClick={() => setActiveQuestionTab('pharmacist')}>Perguntas Farmacêuticos</button>
           </div>
           {/* PERGUNTAS POR UNIDADE E PERFIL */}
