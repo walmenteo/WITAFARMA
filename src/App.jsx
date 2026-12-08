@@ -4903,7 +4903,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
   const [editRequiredNight, setEditRequiredNight] = useState(false);
   const [editZero, setEditZero] = useState(false);
   const [editDivergence, setEditDivergence] = useState(false);
-  const [scope, setScope] = useState('surgery');
+  const [scope, setScope] = useState('central');
   const [editScope, setEditScope] = useState('surgery');
 
   // Gestão de Perguntas para Auxiliares (preservada)
