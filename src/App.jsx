@@ -2890,11 +2890,11 @@ function PassageWizard({
   const [shift, setShift] = useState(initialData?.shift || 'Diurno');
 
   const activeSections = isPharmacistPassage
-    ? []
+    ? sections.filter(s => s.scope === 'pharmacists').sort((a,b) => Number(a.orderPharmacist ?? 999999) - Number(b.orderPharmacist ?? 999999))
     : sections.filter(s => {
         if (s.scope === 'pharmacists') return false;
         return !s.scope || s.scope === 'both' || s.scope === unit;
-      });
+      }).sort((a,b) => Number(a[unit === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999) - Number(b[unit === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999));
 
   const activeQuestions = questions.filter(q => {
     const normalizedQ = normalizeQuestionItem(q);
@@ -4120,7 +4120,7 @@ function getStockAlerts(records, sections) {
       .filter(s => {
         if (s.scope === 'pharmacists') return false;
         return !s.scope || s.scope === 'both' || s.scope === r.unit || r.unit === 'both';
-      })
+      }).sort((a,b) => Number(a[r.unit === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999) - Number(b[r.unit === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999))
       .forEach(s => {
         if (!s.alertOnZero && !s.alertOnDivergence) return;
         const unit = r.unit || 'surgery';
@@ -4242,11 +4242,11 @@ function Detail({ record, current, sections, questions, onBack, onUpdate, onCont
   const summary = makeSummary(
     record,
     record.passageKind === 'pharmacist'
-      ? []
+      ? sections.filter(s => s.scope === 'pharmacists').sort((a,b) => Number(a.orderPharmacist ?? 999999) - Number(b.orderPharmacist ?? 999999))
       : sections.filter(s => {
           if (s.scope === 'pharmacists') return false;
           return !s.scope || s.scope === 'both' || s.scope === record.unit || record.unit === 'both';
-        }),
+        }).sort((a,b) => Number(a[record.unit === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999) - Number(b[record.unit === 'central' ? 'orderCentral' : 'orderSurgery'] ?? 999999)),
     questions.filter(q => {
       const nq = normalizeQuestionItem(q);
       if (record.passageKind === 'pharmacist') return nq.audience === 'pharmacist';
@@ -4939,6 +4939,8 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
   const [editPqNight, setEditPqNight] = useState(false);
   const [activeQuestionTab, setActiveQuestionTab] = useState('central');
   const [draggedQuestionId, setDraggedQuestionId] = useState(null);
+  const [activeSectionTab, setActiveSectionTab] = useState('central');
+  const [draggedSectionId, setDraggedSectionId] = useState(null);
 
   const normalizedAllQuestions = questions.map(normalizeQuestionItem);
   const auxiliaryQuestions = normalizedAllQuestions.filter(q => q.audience !== 'pharmacist');
@@ -4958,6 +4960,19 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
     setQuestions(normalizedAllQuestions.map(q => positions.has(q.id) ? {...q,[scopeKey]:positions.get(q.id)} : q));
   };
 
+  const sectionTabScope = activeSectionTab === 'central' ? 'central' : activeSectionTab === 'surgery' ? 'surgery' : 'pharmacists';
+  const visibleSections = sections.filter(s => activeSectionTab === 'pharmacist' ? s.scope === 'pharmacists' : s.scope !== 'pharmacists' && (!s.scope || s.scope === 'both' || s.scope === sectionTabScope)).sort((a,b) => Number(a[activeSectionTab === 'central' ? 'orderCentral' : activeSectionTab === 'surgery' ? 'orderSurgery' : 'orderPharmacist'] ?? 999999) - Number(b[activeSectionTab === 'central' ? 'orderCentral' : activeSectionTab === 'surgery' ? 'orderSurgery' : 'orderPharmacist'] ?? 999999));
+  const reorderSections = (draggedId, targetId) => {
+    if (!draggedId || !targetId || draggedId === targetId) return;
+    const orderKey = activeSectionTab === 'central' ? 'orderCentral' : activeSectionTab === 'surgery' ? 'orderSurgery' : 'orderPharmacist';
+    const from = visibleSections.findIndex(s => s.id === draggedId), to = visibleSections.findIndex(s => s.id === targetId);
+    if (from < 0 || to < 0) return;
+    const reordered = [...visibleSections], [moved] = reordered.splice(from, 1);
+    reordered.splice(to, 0, moved);
+    const positions = new Map(reordered.map((s,index) => [s.id,index+1]));
+    setSections(sections.map(s => positions.has(s.id) ? {...s,[orderKey]:positions.get(s.id)} : s));
+  };
+
   const addSection = () => {
     if (!title.trim() || !field.trim()) return;
     const labels = field
@@ -4969,7 +4984,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       {
         id: uid(),
         title: title.trim(),
-        scope,
+        scope: activeSectionTab === 'pharmacist' ? 'pharmacists' : scope,
         alertOnZero: alertZero,
         alertOnDivergence: alertDivergence,
         fields: labels.map(label => ({
@@ -4982,7 +4997,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
     ]);
     setTitle('');
     setField('');
-    setScope('surgery');
+    setScope(activeSectionTab === 'central' ? 'central' : activeSectionTab === 'pharmacist' ? 'pharmacists' : 'surgery');
     setRequiredDay(false);
     setRequiredNight(false);
     setAlertZero(false);
@@ -5211,20 +5226,26 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       />
       <div className="settings-grid">
         <section className="panel form-panel">
-          <h2>Grupos de conferência (Auxiliares)</h2>
+          <div className="question-management-tabs" role="tablist" aria-label="Grupos de conferência">
+            <button type="button" role="tab" aria-selected={activeSectionTab === 'central'} className={activeSectionTab === 'central' ? 'active' : ''} onClick={() => { setActiveSectionTab('central'); setScope('central'); }}>Grupos Farmácia Central</button>
+            <button type="button" role="tab" aria-selected={activeSectionTab === 'surgery'} className={activeSectionTab === 'surgery' ? 'active' : ''} onClick={() => { setActiveSectionTab('surgery'); setScope('surgery'); }}>Grupos Farmácia CCO</button>
+            <button type="button" role="tab" aria-selected={activeSectionTab === 'pharmacist'} className={activeSectionTab === 'pharmacist' ? 'active' : ''} onClick={() => { setActiveSectionTab('pharmacist'); setScope('pharmacists'); }}>Grupos Farmacêuticos</button>
+          </div>
+          <h2>{activeSectionTab === 'central' ? 'Grupos de conferência — Farmácia Central' : activeSectionTab === 'surgery' ? 'Grupos de conferência — Farmácia CCO' : 'Grupos de conferência — Farmacêuticos'}</h2>
           <p className="muted">
             Edite nomes e campos existentes ou adicione novos grupos. Separe vários campos por
             vírgula.
           </p>
           <div className="stack-list">
-            {sections
-              .filter(s => s.scope !== 'pharmacists')
-              .map(s => (
-                <div className="config-item" key={s.id}>
+            {visibleSections
+              .map((s, index) => (
+                <div className="config-item question-sort-item" key={s.id} draggable onDragStart={() => setDraggedSectionId(s.id)} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); reorderSections(draggedSectionId, s.id); setDraggedSectionId(null); }} onDragEnd={() => setDraggedSectionId(null)}>
+                  <span className="question-order-grip" title="Arraste para reorganizar"><GripVertical size={17} /></span>
+                  <span className="question-order-number">{index + 1}</span>
                   <div>
                     <b>{s.title}</b>
                     <small>
-                      {unitLabel(s.scope || 'surgery')} · {s.fields.map(f => f.label).join(' · ')}
+                      {(s.scope === 'pharmacists' ? 'Farmacêuticos' : unitLabel(s.scope || 'surgery'))} · {s.fields.map(f => f.label).join(' · ')}
                       {s.alertOnZero ? ' · alerta de zerado' : ''}
                       {s.alertOnDivergence ? ' · alerta de divergência' : ''}
                     </small>
@@ -5259,6 +5280,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                   <option value="surgery">Farmácia CCO (Centro Cirúrgico)</option>
                   <option value="central">Farmácia Central</option>
                   <option value="both">As duas unidades</option>
+                  <option value="pharmacists">Farmacêuticos</option>
                 </select>
               </Field>
               <Field label="Campos (separados por vírgula)">
@@ -5329,6 +5351,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
                 <option value="surgery">Farmácia CCO (Centro Cirúrgico)</option>
                 <option value="central">Farmácia Central</option>
                 <option value="both">As duas unidades</option>
+                <option value="pharmacists">Farmacêuticos</option>
               </select>
             </Field>
             <Field label="Nome do(s) campo(s)">
