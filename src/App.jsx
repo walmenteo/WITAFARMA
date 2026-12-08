@@ -34,7 +34,8 @@ import {
   Check,
   Package,
   HeartPulse,
-  RotateCcw
+  RotateCcw,
+  GripVertical
 } from 'lucide-react';
 import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
 import ValidityManagement, { ValidityAlertsPanel } from './ValidityManagement';
@@ -4910,7 +4911,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
   const [qOptions, setQOptions] = useState('Sim,Não,Não se aplica');
   const [qDay, setQDay] = useState(false);
   const [qNight, setQNight] = useState(false);
-  const [qScope, setQScope] = useState('surgery');
+  const [qScope, setQScope] = useState('central');
   const [editQScope, setEditQScope] = useState('surgery');
   const [editingQuestion, setEditingQuestion] = useState(null);
   const [editQTitle, setEditQTitle] = useState('');
@@ -5051,7 +5052,7 @@ function Settings({ sections, setSections, questions, setQuestions, cloudConnect
       question: created
     });
     setQTitle('');
-    setQScope('surgery');
+    setQScope(auxiliaryTabScope);
   };
 
   const beginEditAuxQuestion = q => {
