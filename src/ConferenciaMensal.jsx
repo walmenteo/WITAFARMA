@@ -242,9 +242,13 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     if(!nextEmployee){setError('Não há outro auxiliar ativo e disponível para assumir a próxima semana.');return;}
     setSaving(true);setError('');
     try{
+      const {data:latestRow,error:refreshError}=await supabase.from(TABLES.periods).select('data').eq('id',activePeriod.id).maybeSingle();
+      if(refreshError) throw refreshError;
+      const latestPeriod={...(latestRow?.data||{}),id:activePeriod.id};
+      if(latestPeriod.employeeId!==activePeriod.employeeId||!['assigned','in_progress'].includes(latestPeriod.status)) throw new Error('A conferência foi alterada em outra sessão. Atualize a tela antes de tentar novamente.');
       const now=new Date().toISOString();
-      const skipped={...activePeriod,status:'skipped',skippedAt:now,skippedBy:currentUser.id,skippedByName:currentUser.name,skipReason:reason,updatedAt:now};
-      const nextPeriod={id:nextStart,plannedStart:nextStart,actualStart:null,dueDate:nextDue,employeeId:nextEmployee.id,employeeName:nextEmployee.name,status:nextStart<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:now,createdBySkip:true,previousPeriodId:activePeriod.id};
+      const skipped={...latestPeriod,status:'skipped',skippedAt:now,skippedBy:currentUser.id,skippedByName:currentUser.name,skipReason:reason,updatedAt:now};
+      const nextPeriod={id:nextStart,plannedStart:nextStart,actualStart:null,dueDate:nextDue,employeeId:nextEmployee.id,employeeName:nextEmployee.name,status:nextStart<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:now,createdBySkip:true,previousPeriodId:latestPeriod.id};
       const replacementPeriod=alreadyPlanned?{...alreadyPlanned,employeeId:nextEmployee.id,employeeName:nextEmployee.name,reassignedFrom:alreadyPlanned.employeeId,reassignedAt:now,reassignedBy:currentUser.id,reassignmentReason:reason}:nextPeriod;
       await write(TABLES.periods,skipped);
       await write(TABLES.periods,replacementPeriod);
@@ -259,16 +263,16 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         if(cursorError) throw cursorError;
       }
       await writeAudit({
-        periodId:activePeriod.id,
+        periodId:latestPeriod.id,
         type:'responsible_skipped',
         reason,
         details:{
-          previousEmployeeId:activePeriod.employeeId,
-          previousEmployeeName:activePeriod.employeeName,
+          previousEmployeeId:latestPeriod.employeeId,
+          previousEmployeeName:latestPeriod.employeeName,
           nextEmployeeId:nextEmployee.id,
           nextEmployeeName:nextEmployee.name,
           nextPeriodId:replacementPeriod.id,
-          preservedEntries:activePeriod.entries||{}
+          preservedEntries:latestPeriod.entries||{}
         }
       });
       setPeriods(old=>[...old.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
@@ -293,9 +297,13 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     if(!nextEmployee){setError('Não há outro auxiliar ativo e disponível para assumir esta conferência.');return;}
     setSaving(true);setError('');
     try{
+      const {data:latestRow,error:refreshError}=await supabase.from(TABLES.periods).select('data').eq('id',activePeriod.id).maybeSingle();
+      if(refreshError) throw refreshError;
+      const latestPeriod={...(latestRow?.data||{}),id:activePeriod.id};
+      if(latestPeriod.employeeId!==activePeriod.employeeId||!['assigned','in_progress'].includes(latestPeriod.status)) throw new Error('A conferência foi alterada em outra sessão. Atualize a tela antes de tentar novamente.');
       const now=new Date().toISOString();
       const reassigned={
-        ...activePeriod,
+        ...latestPeriod,
         employeeId:nextEmployee.id,
         employeeName:nextEmployee.name,
         reassignedFrom:activePeriod.employeeId,
@@ -305,7 +313,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         reassignedByName:currentUser.name,
         reassignmentReason:reason,
         status:activePeriod.status==='assigned'?'assigned':'in_progress',
-        entries:activePeriod.entries||{},
+        entries:latestPeriod.entries||{},
         updatedAt:now
       };
       await write(TABLES.periods,reassigned);
@@ -314,11 +322,11 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         type:'responsible_change_anticipated',
         reason,
         details:{
-          previousEmployeeId:activePeriod.employeeId,
-          previousEmployeeName:activePeriod.employeeName,
+          previousEmployeeId:latestPeriod.employeeId,
+          previousEmployeeName:latestPeriod.employeeName,
           nextEmployeeId:nextEmployee.id,
           nextEmployeeName:nextEmployee.name,
-          preservedEntries:activePeriod.entries||{}
+          preservedEntries:latestPeriod.entries||{}
         }
       });
       setPeriods(old=>old.map(p=>p.id===reassigned.id?reassigned:p));
