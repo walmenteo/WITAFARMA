@@ -912,7 +912,7 @@ export default function App() {
       body: `Semana de ${dateBR(period.plannedStart)} a ${dateBR(period.dueDate)}. Responsável: ${employee?.name || period.employeeName}.\\n\\n${lines.join('\\n')}`,
       audience: 'pharmacists',
       authorId: 'system-monthly-stock',
-      authorName: 'WITAFARMA · Conferência Mensal',
+      authorName: 'WITAFARMA · Conferência Semanal',
       authorRole: 'Sistema',
       createdAt: stamp(),
       active: true,
@@ -1381,7 +1381,7 @@ export default function App() {
                 <NavItem icon={<MessageSquare />} label={unreadMessages ? `Mensagens (${unreadMessages})` : 'Mensagens'} active={page === 'messages'} onClick={() => nav('messages')} />
                 <NavItem icon={<FileText />} label="Avisos Arquivados" active={page === 'notice-archive'} onClick={() => nav('notice-archive')} />
                 <NavItem icon={<Package />} label="Caderno de Perdas" active={false} onClick={() => nav('losses')} />
-                <NavItem icon={<ClipboardCheck />} label="Conferência Mensal — Centro Cirúrgico" active={page === 'conferencia-mensal'} onClick={() => nav('conferencia-mensal')} />
+                <NavItem icon={<ClipboardCheck />} label="Conferência Semanal — Centro Cirúrgico" active={page === 'conferencia-mensal'} onClick={() => nav('conferencia-mensal')} />
                 {pharmacist && <NavItem icon={<ClipboardCheck />} label="Iniciar Auditoria" active={page === 'iniciar-auditoria'} onClick={() => nav('iniciar-auditoria')} />}
               </div>
             )}
@@ -1836,7 +1836,7 @@ function pageTitle(p, kind = 'standard') {
       history: 'Histórico',
       messages: 'Mensagens',
       'notice-archive': 'Avisos Arquivados',
-      'conferencia-mensal': 'Conferência Mensal — Centro Cirúrgico',
+      'conferencia-mensal': 'Conferência Semanal — Centro Cirúrgico',
       detail: 'Detalhes da passagem',
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
