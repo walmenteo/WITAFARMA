@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
 import ValidityManagement, { ValidityAlertsPanel } from './ValidityManagement';
+import ConferenciaMensal from './ConferenciaMensal';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
   supabase,
@@ -1326,7 +1327,7 @@ export default function App() {
           <div className="nav-group">
             <button
               type="button"
-              className={`nav-group-toggle ${openNavGroup === 'operation' ? 'expanded' : ''} ${['dashboard','new','drafts','edit','inbox','history','messages'].includes(page) ? 'section-active' : ''}`}
+              className={`nav-group-toggle ${openNavGroup === 'operation' ? 'expanded' : ''} ${['dashboard','new','drafts','edit','inbox','history','messages','conferencia-mensal'].includes(page) ? 'section-active' : ''}`}
               aria-expanded={openNavGroup === 'operation'}
               onClick={() => setOpenNavGroup(value => value === 'operation' ? '' : 'operation')}
             >
@@ -1355,6 +1356,7 @@ export default function App() {
                 <NavItem icon={<MessageSquare />} label={unreadMessages ? `Mensagens (${unreadMessages})` : 'Mensagens'} active={page === 'messages'} onClick={() => nav('messages')} />
                 <NavItem icon={<FileText />} label="Avisos Arquivados" active={page === 'notice-archive'} onClick={() => nav('notice-archive')} />
                 <NavItem icon={<Package />} label="Caderno de Perdas" active={false} onClick={() => nav('losses')} />
+                <NavItem icon={<ClipboardCheck />} label="Conferência Mensal — Centro Cirúrgico" active={page === 'conferencia-mensal'} onClick={() => nav('conferencia-mensal')} />
                 {pharmacist && <NavItem icon={<ClipboardCheck />} label="Iniciar Auditoria" active={page === 'iniciar-auditoria'} onClick={() => nav('iniciar-auditoria')} />}
               </div>
             )}
@@ -1739,6 +1741,7 @@ export default function App() {
               }}
             />
           )}
+          {page === 'conferencia-mensal' && <ConferenciaMensal currentUser={current} />}
           {String(page).startsWith('validity') && (
             <ValidityManagement
               currentUser={current}
@@ -1808,6 +1811,7 @@ function pageTitle(p, kind = 'standard') {
       history: 'Histórico',
       messages: 'Mensagens',
       'notice-archive': 'Avisos Arquivados',
+      'conferencia-mensal': 'Conferência Mensal — Centro Cirúrgico',
       detail: 'Detalhes da passagem',
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
