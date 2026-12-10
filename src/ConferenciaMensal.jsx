@@ -49,6 +49,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [anticipationReason,setAnticipationReason] = useState('');
   const [selectedMonth,setSelectedMonth] = useState(todayISO().slice(0,7));
   const generationLock = useRef(false);
+  const autosaveTimer = useRef(null);
   const manager = isManager(currentUser);
   const today = todayISO();
   const weekStart = sundayOf(today);
@@ -161,8 +162,9 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   useEffect(()=>{
     if(!activePeriod || assignedEmployee?.userId!==currentUser?.id || activePeriod.status==='submitted') return;
     if(!Object.keys(periodEntry).length) return;
-    const timer=setTimeout(()=>savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString(),actualStart:activePeriod.actualStart||today}),500);
-    return ()=>clearTimeout(timer);
+    clearTimeout(autosaveTimer.current);
+    autosaveTimer.current=setTimeout(()=>savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString(),actualStart:activePeriod.actualStart||today}),500);
+    return ()=>clearTimeout(autosaveTimer.current);
   // Debounce para não disparar uma gravação no Supabase a cada tecla.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[periodEntry]);
@@ -189,8 +191,8 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       setError('Não é possível concluir: ainda faltam quantidades físicas, do sistema ou CAF. Revise: '+missing.slice(0,5).map(x=>x.name).join(', ')+(missing.length>5?' e mais '+(missing.length-5)+' item(ns).':'.'));
       return;
     }
+    clearTimeout(autosaveTimer.current);
     setSaving(true);setError('');
-    const submittedAt=new Date().toISOString();
     let completed;
     try {
       const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_submit_period',{
@@ -225,6 +227,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const reason=skipReason.trim();
     if(!reason){setError('Informe o motivo para pular esta semana.');return;}
     const nextStart=addDays(activePeriod.plannedStart,7);
+    clearTimeout(autosaveTimer.current);
     setSaving(true);setError('');
     try{
       const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_skip_period',{
@@ -249,6 +252,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     if(!manager || !activePeriod || !['assigned','in_progress'].includes(activePeriod.status)) return;
     const reason=anticipationReason.trim();
     if(!reason){setError('Informe o motivo para antecipar a troca do responsável.');return;}
+    clearTimeout(autosaveTimer.current);
     setSaving(true);setError('');
     try{
       const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_change_responsible',{
