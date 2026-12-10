@@ -181,15 +181,21 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     }};
     try {
       await write(TABLES.periods,completed);
-      setPeriods(old=>old.map(p=>p.id===completed.id?completed:p));
-      setPeriodEntry(entries);
-      setNotice('Conferência concluída e confirmação registrada em nome de '+currentUser.name+'.');
+    } catch(err) {
+      setError('Não foi possível concluir a conferência. Os dados não foram confirmados: '+(err.message||'erro desconhecido'));
+      setSaving(false);
+      return;
+    }
+    setPeriods(old=>old.map(p=>p.id===completed.id?completed:p));
+    setPeriodEntry(entries);
+    setNotice('Conferência concluída e confirmação registrada em nome de '+currentUser.name+'.');
+    try {
       const submittedRows=items.map(item=>({item,entry:entries[item.id]||emptyEntry()}));
       const alertRows=submittedRows.filter(({item,entry}) => (entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy)) || (entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum)))));
       if(alertRows.length) await onConferenceSubmitted?.({period:completed,employee:assignedEmployee,alerts:alertRows.map(({item,entry})=>({name:item.name,code:item.code,presentation:item.presentation,physical:entry.physical,tasy:entry.tasy,caf:entry.caf,divergence:entry.physical!==''&&entry.tasy!==''&&Number(entry.physical)!==Number(entry.tasy),shortage:entry.physical!==''&&(Number(entry.physical)===0||(item.minimum!==null&&item.minimum!==undefined&&Number(entry.physical)<=Number(item.minimum)))}))});
       await load();
     } catch(err) {
-      setError('Não foi possível concluir a conferência. Os dados não foram confirmados: '+(err.message||'erro desconhecido'));
+      setError('A conferência foi concluída, mas houve uma falha ao atualizar os alertas ou recarregar os dados: '+(err.message||'erro desconhecido'));
     } finally { setSaving(false); }
   };
 
