@@ -34,6 +34,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [employees,setEmployees] = useState([]);
   const [items,setItems] = useState([]);
   const [periods,setPeriods] = useState([]);
+  const [auditEvents,setAuditEvents] = useState([]);
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
@@ -57,15 +58,16 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const load = useCallback(async () => {
     setLoading(true); setError('');
     try {
-      const [e,i,p] = await Promise.all(Object.values(TABLES).map(table =>
-        supabase.from(table).select('id,data,updated_at')
-      ));
-      for (const result of [e,i,p]) if (result.error) throw result.error;
+      const [e,i,p,a] = await Promise.all([
+        ...Object.values(TABLES).map(table => supabase.from(table).select('id,data,updated_at')),
+        supabase.from('pp_monthly_stock_audit').select('*').order('created_at',{ascending:false}).limit(500)
+      ]);
+      for (const result of [e,i,p,a]) if (result.error) throw result.error;
       const unpack = result => (result.data || []).map(row => ({...(row.data || {}),id:row.id}));
       const employeeRows=unpack(e).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
       const itemRows=unpack(i).filter(x=>x.active !== false).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
       const periodRows=unpack(p).sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart));
-      setEmployees(employeeRows); setItems(itemRows); setPeriods(periodRows);
+      setEmployees(employeeRows); setItems(itemRows); setPeriods(periodRows); setAuditEvents(a.data||[]);
       // Gera automaticamente o primeiro período ou o próximo após a entrega, sem botão de start mensal.
       if(employeeRows.length && !generationLock.current){
         generationLock.current=true;
@@ -323,7 +325,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     {myPeriod&&activePeriod.status==='assigned'&&<div className="critical-notice-banner"><b>Esta semana é sua, {currentUser.name}!</b><p>Você foi escalado para conferir os materiais e medicamentos de extrema importância da Farmácia do Centro Cirúrgico. Acesse o mapa e comece quando puder.</p></div>}
     {myPeriod&&activePeriod.status==='in_progress'&&(()=>{const left=Math.round((isoDate(activePeriod.dueDate)-isoDate(today))/86400000);return left<=1?<div className="incoming-message-banner"><b>Conferência pendente:</b> {left===1?'falta um dia para o encerramento previsto.':'o prazo previsto terminou e sua conferência ainda não foi enviada.'} Retorne ao mapa e finalize sua checagem.</div>:null})()}
     <div className="action-group" style={{flexWrap:'wrap',marginBottom:16}}>
-      {[['map','Mapa mensal',ClipboardList],['cadastros','Cadastros',Users],['history','Histórico',History]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
+      {[['map','Mapa mensal',ClipboardList],['cadastros','Cadastros',Users],['history','Histórico',History],['audit','Auditoria',Activity]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
       <button className="btn secondary" onClick={load}>Atualizar</button>
     </div>
     {loading?<p>Carregando dados...</p>:<>
@@ -396,7 +398,8 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           </section>
         </>:<p>Área administrativa disponível para farmacêuticos.</p>}
       </div>}
-      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th><th>Troca / motivo</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status==='skipped'?'Não concluída / pulada':p.status}</td><td>{p.status==='skipped'?(p.skippedByName+' · '+p.skipReason):'—'}</td></tr>)}</tbody></table></div></div>}
+      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th><th>Troca / motivo</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status==='skipped'?'Não concluída / pulada':p.status}</td><td>{p.status==='skipped'?(p.skippedByName+' · '+p.skipReason):p.reassignmentReason||'—'}</td></tr>)}</tbody></table></div></div>}
+      {tab==='audit'&&<div><h2>Auditoria de alterações</h2><p className="muted">Registro independente das trocas e alterações de responsável. Exibindo até 500 eventos mais recentes.</p><div className="table-wrap"><table><thead><tr><th>Data / hora</th><th>Evento</th><th>Semana</th><th>Responsável pela ação</th><th>Justificativa</th><th>Detalhes</th></tr></thead><tbody>{auditEvents.map(event=><tr key={event.id}><td>{event.created_at?new Date(event.created_at).toLocaleString('pt-BR'):'—'}</td><td>{event.event_type==='responsible_skipped'?'Responsável pulado':event.event_type==='responsible_change_anticipated'?'Troca antecipada':'Alteração'}</td><td>{br(event.period_id)}</td><td>{event.actor_name||'—'}</td><td>{event.reason||'—'}</td><td>{event.details?.previousEmployeeName||'—'} → {event.details?.nextEmployeeName||'—'}</td></tr>)}</tbody></table>{!auditEvents.length&&<p>Nenhuma alteração auditada até o momento.</p>}</div></div>}
     </>}
     <style>{`
       @media print { body * { visibility:hidden!important } .panel, .panel * {visibility:visible!important} .panel {position:absolute!important;inset:0!important;width:100%!important;border:0!important;box-shadow:none!important} .page-heading button,.action-group,.critical-notice-banner,.incoming-message-banner {display:none!important} table{font-size:9px!important} input{border:0!important;width:48px!important} }
