@@ -379,19 +379,19 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           </div>
         </div>}
         {manager&&activePeriod&&['assigned','in_progress'].includes(activePeriod.status)&&<section className="table-wrap" style={{marginTop:16,padding:16}}>
-          <h3>Passar para o próximo responsável</h3>
-          <p className="muted">Use quando o auxiliar não puder concluir a semana (por exemplo, atestado). Os lançamentos já feitos ficam preservados e a próxima semana mantém as datas originais.</p>
+          <h3>Pular esta semana e seguir a escala</h3>
+          <p className="muted">Use quando a conferência desta semana não puder ser concluída. A semana atual fica registrada como não concluída, os lançamentos parciais são preservados e o próximo responsável assume a semana seguinte.</p>
           <textarea value={skipReason} onChange={e=>setSkipReason(e.target.value)} placeholder="Motivo da troca (ex.: atestado a partir de sexta-feira)" rows={2} style={{width:'100%',maxWidth:560}} />
           <div className="action-group" style={{marginTop:8}}>
-            <button className="btn secondary" disabled={saving||!skipReason.trim()} onClick={skipToNextEmployee}>Pular para o próximo responsável</button>
+            <button className="btn secondary" disabled={saving||!skipReason.trim()} onClick={skipToNextEmployee}>Pular esta semana</button>
           </div>
         </section>}
         {manager&&activePeriod&&['assigned','in_progress'].includes(activePeriod.status)&&<section className="table-wrap" style={{marginTop:16,padding:16}}>
-          <h3>Antecipar troca do responsável</h3>
-          <p className="muted">O próximo auxiliar assume esta mesma semana. Os lançamentos já realizados são preservados e a alteração fica registrada na auditoria.</p>
+          <h3>Substituir responsável desta semana</h3>
+          <p className="muted">Use quando outra pessoa precisar terminar a conferência atual. O próximo auxiliar assume esta mesma semana, com os lançamentos já realizados preservados e a troca registrada na auditoria.</p>
           <textarea value={anticipationReason} onChange={e=>setAnticipationReason(e.target.value)} placeholder="Justificativa da troca antecipada" rows={2} style={{width:'100%',maxWidth:560}} />
           <div className="action-group" style={{marginTop:8}}>
-            <button className="btn secondary" disabled={saving||!anticipationReason.trim()} onClick={anticipateResponsibleChange}>Confirmar troca antecipada</button>
+            <button className="btn secondary" disabled={saving||!anticipationReason.trim()} onClick={anticipateResponsibleChange}>Passar esta conferência ao próximo auxiliar</button>
           </div>
         </section>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
