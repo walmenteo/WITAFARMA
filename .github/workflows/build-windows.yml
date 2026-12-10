@@ -1,11 +1,7 @@
 name: Gerar pacote manual do WITAFARMA para Cloudflare Pages
 
 on:
-  push:
-    branches:
-      - feature/auditoria-farmaceutica
-      - feature/gestao-validade
-      - feature/conferencia-mensal-centro-cirurgico
+  # Build somente quando solicitado manualmente após a conclusão e validação integral.
   workflow_dispatch:
 
 permissions:
