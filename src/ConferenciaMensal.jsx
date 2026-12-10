@@ -218,7 +218,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const skipToNextEmployee = async () => {
     if(!manager || !activePeriod || !['assigned','in_progress'].includes(activePeriod.status)) return;
     const reason=skipReason.trim();
-    if(!reason){setError('Informe o motivo para passar a conferência ao próximo responsável.');return;}
+    if(!reason){setError('Informe o motivo para pular esta semana.');return;}
     const nextStart=addDays(activePeriod.plannedStart,7);
     const alreadyPlanned=periods.find(p=>p.plannedStart===nextStart);
     if(alreadyPlanned && !['scheduled','assigned'].includes(alreadyPlanned.status)){
@@ -278,8 +278,8 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       setPeriods(old=>[...old.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
       setPeriodEntry({});
       setSkipReason('');
-      setNotice('Responsável alterado. O trabalho parcial foi preservado no histórico e '+nextEmployee.name+' foi escalado para '+br(nextStart)+'.');
-    }catch(err){setError('Não foi possível passar ao próximo responsável: '+err.message);}
+      setNotice('Semana marcada como não concluída. Os lançamentos parciais foram preservados no histórico, e '+nextEmployee.name+' assumirá a semana de '+br(nextStart)+'.');
+    }catch(err){setError('Não foi possível pular a semana: '+err.message);}
     finally{setSaving(false);}
   };
 
