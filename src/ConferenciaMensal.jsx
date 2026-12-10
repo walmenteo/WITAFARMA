@@ -273,7 +273,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     await load();
   };
   const openPrint = () => window.print();
-  const rows = useMemo(()=>items.map(item=>({item,entry:activePeriod?.entries?.[item.id]||periodEntry[item.id]||emptyEntry()})),[items,activePeriod?.entries,periodEntry]);
+  const rows = useMemo(()=>items.map(item=>({item,entry:periodEntry[item.id]||activePeriod?.entries?.[item.id]||emptyEntry()})),[items,activePeriod?.entries,periodEntry]);
   const monthlyMapRows = useMemo(() => {
     const firstWeek = sundayOf(selectedMonth + '-01');
     const lastDay = new Date(Number(selectedMonth.slice(0,4)), Number(selectedMonth.slice(5,7)), 0, 12);
