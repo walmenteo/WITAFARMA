@@ -15,6 +15,8 @@ declare
   v_data jsonb;
   v_now timestamptz := now();
   v_today date := (now() at time zone 'America/Sao_Paulo')::date;
+  v_entries jsonb;
+  v_item record;
 begin
   if p_period_id is null or p_expected_employee_id is null or jsonb_typeof(coalesce(p_entries,'{}'::jsonb)) <> 'object' then
     raise exception 'Dados inválidos para salvar a conferência.';
@@ -33,8 +35,13 @@ begin
     raise exception 'Esta conferência não aceita mais alterações.';
   end if;
 
+  v_entries := coalesce(v_data->'entries','{}'::jsonb);
+  for v_item in select key,value from jsonb_each(coalesce(p_entries,'{}'::jsonb)) loop
+    v_entries := jsonb_set(v_entries, array[v_item.key], coalesce(v_entries->v_item.key,'{}'::jsonb) || v_item.value, true);
+  end loop;
+
   v_data := v_data || jsonb_build_object(
-    'entries', coalesce(v_data->'entries','{}'::jsonb) || p_entries,
+    'entries', v_entries,
     'status', 'in_progress',
     'startedAt', coalesce(v_data->'startedAt', to_jsonb(v_now)),
     'actualStart', coalesce(v_data->'actualStart', to_jsonb(v_today::text)),
@@ -64,6 +71,8 @@ declare
   v_data jsonb;
   v_now timestamptz := now();
   v_today date := (now() at time zone 'America/Sao_Paulo')::date;
+  v_entries jsonb;
+  v_item record;
 begin
   if p_period_id is null or p_expected_employee_id is null or jsonb_typeof(coalesce(p_entries,'{}'::jsonb)) <> 'object' then
     raise exception 'Dados inválidos para concluir a conferência.';
@@ -82,7 +91,11 @@ begin
     raise exception 'Esta conferência já foi finalizada ou interrompida.';
   end if;
 
-  v_data := v_data || jsonb_build_object('entries',coalesce(v_data->'entries','{}'::jsonb) || p_entries);
+  v_entries := coalesce(v_data->'entries','{}'::jsonb);
+  for v_item in select key,value from jsonb_each(coalesce(p_entries,'{}'::jsonb)) loop
+    v_entries := jsonb_set(v_entries, array[v_item.key], coalesce(v_entries->v_item.key,'{}'::jsonb) || v_item.value, true);
+  end loop;
+  v_data := v_data || jsonb_build_object('entries',v_entries);
   if exists (
     select 1
     from pp_monthly_stock_items i
