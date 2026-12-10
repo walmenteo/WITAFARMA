@@ -190,9 +190,9 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           {rows.map(({item,entry})=><tr key={item.id}><td><b>{item.name}</b>{item.minimum!==null&&item.minimum!==undefined&&<small style={{display:'block'}}>Mínimo: {item.minimum}</small>}</td><td>{item.code}</td><td>{item.presentation||'—'}</td>{['physical','tasy','caf'].map(field=><td key={field}>{myPeriod&&activePeriod.status!=='submitted'?<input type="number" min="0" step="any" value={entry[field]??''} onChange={e=>updateEntry(item.id,field,e.target.value)} style={{width:82}}/>:entry[field]||'—'}</td>)}</tr>)}
         </tbody></table>
         {!activePeriod&&<p>Nenhuma escala ativa. Cadastre funcionários para gerar o primeiro período.</p>}
-        {activePeriod?.employeeId===currentUser?.id&&activePeriod.status!=='submitted'&&<div style={{marginTop:18,padding:16,background:'#f8fafc',borderRadius:10}}>
+        {myPeriod&&activePeriod.status!=='submitted'&&<div style={{marginTop:18,padding:16,background:'#f8fafc',borderRadius:10}}>
           <p><b>{activePeriod.status==='assigned'?'Sua semana chegou.':'Continue sua conferência de onde parou.'}</b> Os campos são salvos automaticamente. Você pode sair e retornar em outro plantão.</p>
-          <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="password" placeholder="Senha do WITAFARMA para assinar" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
+          <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="password" placeholder="Digite ASSINAR para confirmar a entrega" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
         </div>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
       </div>}
