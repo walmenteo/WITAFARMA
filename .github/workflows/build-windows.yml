@@ -5,6 +5,7 @@ on:
     branches:
       - feature/auditoria-farmaceutica
       - feature/gestao-validade
+      - feature/conferencia-mensal-centro-cirurgico
   workflow_dispatch:
 
 permissions:
