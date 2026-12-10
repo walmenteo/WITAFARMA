@@ -70,30 +70,24 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         generationLock.current=true;
         const monthStart=isoDate(selectedMonth+'-01');
         const monthEnd=new Date(monthStart.getFullYear(),monthStart.getMonth()+1,0,12);
-        let cursor=sundayOf(selectedMonth+'-01');
+        const lastWeekOfMonth=sundayOf([monthEnd.getFullYear(),String(monthEnd.getMonth()+1).padStart(2,'0'),String(monthEnd.getDate()).padStart(2,'0')].join('-'));
+        const latestPlanned=periodRows.map(p=>p.plannedStart).filter(Boolean).sort().slice(-1)[0];
+        let cursor=latestPlanned ? addDays(latestPlanned,7) : weekStart;
         const planned=[...periodRows];
-        let previousEmployeeId=planned.slice().sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)).at(-1)?.employeeId||null;
-        while(isoDate(cursor)<=monthEnd){
-          if(cursor>=weekStart && !planned.some(x=>x.plannedStart===cursor)){
-            const dueDate=addDays(cursor,6);
-            const eligible=employeeRows.filter(e=>e.active!==false && !(e.unavailable||[]).some(u=>u.start<=dueDate && u.end>=cursor));
-            if(!eligible.length) break;
-            const previousIndex=employeeRows.findIndex(e=>e.id===previousEmployeeId);
-            const after=eligible.filter(e=>employeeRows.findIndex(x=>x.id===e.id)>previousIndex);
-            const before=eligible.filter(e=>employeeRows.findIndex(x=>x.id===e.id)<=previousIndex);
-            const chosen=(previousEmployeeId?[...after,...before]:eligible)[0];
-            const next={id:cursor,plannedStart:cursor,actualStart:null,dueDate,employeeId:chosen.id,employeeName:chosen.name,status:cursor<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:new Date().toISOString()};
-            const {error:writeError}=await supabase.from(TABLES.periods).upsert({id:next.id,data:next,updated_at:new Date().toISOString()},{onConflict:'id'});
-            if(writeError) throw writeError;
-            planned.push(next); previousEmployeeId=chosen.id;
-          } else {
-            const existing=planned.find(x=>x.plannedStart===cursor);
-            if(existing) previousEmployeeId=existing.employeeId;
+        // Só cria semanas atuais/futuras. Ao abrir um mês futuro, percorre também
+        // todos os meses intermediários para não deixar buracos na sequência.
+        if(selectedMonth>=today.slice(0,7)){
+          while(cursor<=lastWeekOfMonth){
+            if(!planned.some(x=>x.plannedStart===cursor)){
+              const {data:createdPeriod,error:planError}=await supabase.rpc('pp_monthly_stock_plan_period',{p_period_start:cursor});
+              if(planError) throw planError;
+              if(!createdPeriod) break;
+              planned.push({...createdPeriod,id:createdPeriod.id||cursor});
+            }
+            cursor=addDays(cursor,7);
           }
-          cursor=addDays(cursor,7);
         }
         setPeriods(planned.sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
-        generationLock.current=false;
       }
     } catch (err) {
       setError('Não foi possível carregar a Conferência Mensal. Verifique se a migração SQL foi aplicada no Supabase. ' + (err.message || ''));
