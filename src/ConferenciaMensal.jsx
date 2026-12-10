@@ -46,6 +46,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [signaturePassword,setSignaturePassword] = useState('');
   const [saving,setSaving] = useState(false);
   const [skipReason,setSkipReason] = useState('');
+  const [anticipationReason,setAnticipationReason] = useState('');
   const [selectedMonth,setSelectedMonth] = useState(todayISO().slice(0,7));
   const generationLock = useRef(false);
   const manager = isManager(currentUser);
@@ -73,6 +74,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         const lastWeekOfMonth=sundayOf([monthEnd.getFullYear(),String(monthEnd.getMonth()+1).padStart(2,'0'),String(monthEnd.getDate()).padStart(2,'0')].join('-'));
         const latestPlanned=periodRows.map(p=>p.plannedStart).filter(Boolean).sort().slice(-1)[0];
         let cursor=latestPlanned ? addDays(latestPlanned,7) : weekStart;
+        if(cursor<weekStart) cursor=weekStart;
         const planned=[...periodRows];
         // Só cria semanas atuais/futuras. Ao abrir um mês futuro, percorre também
         // todos os meses intermediários para não deixar buracos na sequência.
@@ -224,6 +226,56 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     finally{setSaving(false);}
   };
 
+  const anticipateResponsibleChange = async () => {
+    if(!manager || !activePeriod || !['assigned','in_progress'].includes(activePeriod.status)) return;
+    const reason=anticipationReason.trim();
+    if(!reason){setError('Informe o motivo para antecipar a troca do responsável.');return;}
+    const ordered=employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
+    const currentIndex=ordered.findIndex(e=>e.id===activePeriod.employeeId);
+    const due=activePeriod.dueDate||addDays(activePeriod.plannedStart,6);
+    const eligible=ordered.filter(e=>e.active!==false&&e.id!==activePeriod.employeeId&&!((e.unavailable||[]).some(u=>u.start<=due&&u.end>=today)));
+    const after=eligible.filter(e=>ordered.findIndex(x=>x.id===e.id)>currentIndex);
+    const before=eligible.filter(e=>ordered.findIndex(x=>x.id===e.id)<=currentIndex);
+    const nextEmployee=[...after,...before][0];
+    if(!nextEmployee){setError('Não há outro auxiliar ativo e disponível para assumir esta conferência.');return;}
+    setSaving(true);setError('');
+    try{
+      const now=new Date().toISOString();
+      const reassigned={
+        ...activePeriod,
+        employeeId:nextEmployee.id,
+        employeeName:nextEmployee.name,
+        reassignedFrom:activePeriod.employeeId,
+        reassignedFromName:activePeriod.employeeName,
+        reassignedAt:now,
+        reassignedBy:currentUser.id,
+        reassignedByName:currentUser.name,
+        reassignmentReason:reason,
+        status:activePeriod.status==='assigned'?'assigned':'in_progress',
+        entries:activePeriod.entries||{},
+        updatedAt:now
+      };
+      await write(TABLES.periods,reassigned);
+      await writeAudit({
+        periodId:activePeriod.id,
+        type:'responsible_change_anticipated',
+        reason,
+        details:{
+          previousEmployeeId:activePeriod.employeeId,
+          previousEmployeeName:activePeriod.employeeName,
+          nextEmployeeId:nextEmployee.id,
+          nextEmployeeName:nextEmployee.name,
+          preservedEntries:activePeriod.entries||{}
+        }
+      });
+      setPeriods(old=>old.map(p=>p.id===reassigned.id?reassigned:p));
+      setPeriodEntry(reassigned.entries||{});
+      setAnticipationReason('');
+      setNotice('Troca antecipada registrada. '+nextEmployee.name+' assumiu a conferência atual e os lançamentos anteriores foram preservados.');
+    }catch(err){setError('Não foi possível antecipar a troca: '+err.message);}
+    finally{setSaving(false);}
+  };
+
   const addEmployee = async () => {
     const linkedUser=users.find(u=>u.id===employeeUserId && isAuxiliary(u));
     if(!manager || !linkedUser) return;
@@ -291,6 +343,14 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           <textarea value={skipReason} onChange={e=>setSkipReason(e.target.value)} placeholder="Motivo da troca (ex.: atestado a partir de sexta-feira)" rows={2} style={{width:'100%',maxWidth:560}} />
           <div className="action-group" style={{marginTop:8}}>
             <button className="btn secondary" disabled={saving||!skipReason.trim()} onClick={skipToNextEmployee}>Pular para o próximo responsável</button>
+          </div>
+        </section>}
+        {manager&&activePeriod&&['assigned','in_progress'].includes(activePeriod.status)&&<section className="table-wrap" style={{marginTop:16,padding:16}}>
+          <h3>Antecipar troca do responsável</h3>
+          <p className="muted">O próximo auxiliar assume esta mesma semana. Os lançamentos já realizados são preservados e a alteração fica registrada na auditoria.</p>
+          <textarea value={anticipationReason} onChange={e=>setAnticipationReason(e.target.value)} placeholder="Justificativa da troca antecipada" rows={2} style={{width:'100%',maxWidth:560}} />
+          <div className="action-group" style={{marginTop:8}}>
+            <button className="btn secondary" disabled={saving||!anticipationReason.trim()} onClick={anticipateResponsibleChange}>Confirmar troca antecipada</button>
           </div>
         </section>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
