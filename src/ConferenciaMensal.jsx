@@ -99,6 +99,19 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const {error:err} = await supabase.from(table).upsert({id:record.id,data:record,updated_at:new Date().toISOString()},{onConflict:'id'});
     if(err) throw err;
   };
+  const writeAudit = async event => {
+    const {error:err}=await supabase.from('pp_monthly_stock_audit').insert({
+      id:id(),
+      period_id:event.periodId,
+      event_type:event.type,
+      actor_user_id:currentUser?.id||null,
+      actor_name:currentUser?.name||'Usuário',
+      reason:event.reason||null,
+      details:event.details||{},
+      created_at:new Date().toISOString()
+    });
+    if(err) throw err;
+  };
   const currentPeriod = periods.find(p=>!['submitted','skipped'].includes(p.status) && p.plannedStart <= today && p.dueDate >= today)
     || periods.filter(p=>!['submitted','skipped','scheduled'].includes(p.status) && p.plannedStart <= today).slice(-1)[0];
   const activePeriod = currentPeriod;
@@ -180,6 +193,29 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       const replacementPeriod=alreadyPlanned?{...alreadyPlanned,employeeId:nextEmployee.id,employeeName:nextEmployee.name,reassignedFrom:alreadyPlanned.employeeId,reassignedAt:now,reassignedBy:currentUser.id,reassignmentReason:reason}:nextPeriod;
       await write(TABLES.periods,skipped);
       await write(TABLES.periods,replacementPeriod);
+      const latestAfterChange=[...periods.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)).slice(-1)[0];
+      if(latestAfterChange){
+        const {error:cursorError}=await supabase.from('pp_monthly_stock_rotation').upsert({
+          id:'global',
+          last_employee_id:latestAfterChange.employeeId,
+          last_employee_name:latestAfterChange.employeeName,
+          updated_at:now
+        },{onConflict:'id'});
+        if(cursorError) throw cursorError;
+      }
+      await writeAudit({
+        periodId:activePeriod.id,
+        type:'responsible_skipped',
+        reason,
+        details:{
+          previousEmployeeId:activePeriod.employeeId,
+          previousEmployeeName:activePeriod.employeeName,
+          nextEmployeeId:nextEmployee.id,
+          nextEmployeeName:nextEmployee.name,
+          nextPeriodId:replacementPeriod.id,
+          preservedEntries:activePeriod.entries||{}
+        }
+      });
       setPeriods(old=>[...old.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
       setPeriodEntry({});
       setSkipReason('');
