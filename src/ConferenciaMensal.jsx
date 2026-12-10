@@ -44,7 +44,6 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [itemPresentation,setItemPresentation] = useState('');
   const [itemMinimum,setItemMinimum] = useState('');
   const [periodEntry,setPeriodEntry] = useState({});
-  const [signaturePassword,setSignaturePassword] = useState('');
   const [saving,setSaving] = useState(false);
   const [skipReason,setSkipReason] = useState('');
   const [anticipationReason,setAnticipationReason] = useState('');
@@ -125,12 +124,18 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   // A geração da escala é automática na sincronização: não existe botão mensal de início.
 
   const savePeriod = async patch => {
-    if(!activePeriod) return;
+    if(!activePeriod) return false;
     const next={...activePeriod,...patch,updatedAt:new Date().toISOString()};
     setSaving(true);
-    try { await write(TABLES.periods,next); setPeriods(old=>old.map(p=>p.id===next.id?next:p)); }
-    catch(err){setError('Falha ao salvar a conferência: '+err.message);}
-    finally{setSaving(false);}
+    setError('');
+    try {
+      await write(TABLES.periods,next);
+      setPeriods(old=>old.map(p=>p.id===next.id?next:p));
+      return true;
+    } catch(err) {
+      setError('Falha ao salvar a conferência: '+err.message);
+      return false;
+    } finally { setSaving(false); }
   };
   const updateEntry = (itemId,field,value) => {
     const next={...periodEntry,[itemId]:{...(periodEntry[itemId]||activePeriod?.entries?.[itemId]||emptyEntry()),[field]:value}};
@@ -146,22 +151,46 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   },[periodEntry]);
   useEffect(()=>{setPeriodEntry(activePeriod?.entries||{});},[activePeriod?.id]);
 
-  const startConference = async () => {
-    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id) return;
-    await savePeriod({status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString()});
-    setNotice('Conferência iniciada. O progresso será salvo automaticamente.');
+  const saveCurrentConference = async () => {
+    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id || saving) return;
+    const entries={...(activePeriod.entries||{}),...periodEntry};
+    const saved=await savePeriod({
+      entries,
+      status:'in_progress',
+      startedAt:activePeriod.startedAt||new Date().toISOString()
+    });
+    if(saved) setNotice('Conferência salva. Ela continua em andamento e ainda não foi concluída.');
   };
+  const startConference = saveCurrentConference;
   const submitConference = async () => {
-    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id) return;
-    if(!signaturePassword || signaturePassword.trim().toUpperCase()!=='ASSINAR') {setError('Digite ASSINAR para confirmar a entrega com sua sessão pessoal do WITAFARMA.');return;}
-    const missing=items.filter(item=>!['physical','tasy','caf'].every(k=>String((periodEntry[item.id]||activePeriod.entries?.[item.id]||{})[k]??'').trim()!==''));
-    if(missing.length){setError('Ainda existem itens sem as três quantidades. Revise: '+missing.slice(0,4).map(x=>x.name).join(', '));return;}
-    await savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'submitted',submittedAt:new Date().toISOString(),signature:{userId:currentUser.id,userName:currentUser.name,signedAt:new Date().toISOString()}});
-    setSignaturePassword(''); setNotice('Conferência enviada e assinada. A próxima escala poderá ser liberada.');
-    const submittedRows=items.map(item=>({item,entry:{...(activePeriod.entries?.[item.id]||{}),...(periodEntry[item.id]||{})}}));
-    const alertRows=submittedRows.filter(({item,entry}) => (entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy)) || (entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum)))));
-    if(alertRows.length) await onConferenceSubmitted?.({period:activePeriod,employee:assignedEmployee,alerts:alertRows.map(({item,entry})=>({name:item.name,code:item.code,presentation:item.presentation,physical:entry.physical,tasy:entry.tasy,caf:entry.caf,divergence:entry.physical!==''&&entry.tasy!==''&&Number(entry.physical)!==Number(entry.tasy),shortage:entry.physical!==''&&(Number(entry.physical)===0||(item.minimum!==null&&item.minimum!==undefined&&Number(entry.physical)<=Number(item.minimum)))}))});
-    await load();
+    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id || saving) return;
+    if(!items.length){setError('Não há itens cadastrados para esta conferência. A conclusão foi bloqueada.');return;}
+    const entries={...(activePeriod.entries||{}),...periodEntry};
+    const missing=items.filter(item=>!['physical','tasy','caf'].every(k=>String((entries[item.id]||{})[k]??'').trim()!==''));
+    if(missing.length){
+      setError('Não é possível concluir: ainda faltam quantidades físicas, do sistema ou CAF. Revise: '+missing.slice(0,5).map(x=>x.name).join(', ')+(missing.length>5?' e mais '+(missing.length-5)+' item(ns).':'.'));
+      return;
+    }
+    setSaving(true);setError('');
+    const submittedAt=new Date().toISOString();
+    const completed={...activePeriod,entries,status:'submitted',submittedAt,updatedAt:submittedAt,signature:{
+      userId:currentUser.id,
+      userName:currentUser.name,
+      signedAt:submittedAt,
+      method:'button_confirmation'
+    }};
+    try {
+      await write(TABLES.periods,completed);
+      setPeriods(old=>old.map(p=>p.id===completed.id?completed:p));
+      setPeriodEntry(entries);
+      setNotice('Conferência concluída e confirmação registrada em nome de '+currentUser.name+'.');
+      const submittedRows=items.map(item=>({item,entry:entries[item.id]||emptyEntry()}));
+      const alertRows=submittedRows.filter(({item,entry}) => (entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy)) || (entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum)))));
+      if(alertRows.length) await onConferenceSubmitted?.({period:completed,employee:assignedEmployee,alerts:alertRows.map(({item,entry})=>({name:item.name,code:item.code,presentation:item.presentation,physical:entry.physical,tasy:entry.tasy,caf:entry.caf,divergence:entry.physical!==''&&entry.tasy!==''&&Number(entry.physical)!==Number(entry.tasy),shortage:entry.physical!==''&&(Number(entry.physical)===0||(item.minimum!==null&&item.minimum!==undefined&&Number(entry.physical)<=Number(item.minimum)))}))});
+      await load();
+    } catch(err) {
+      setError('Não foi possível concluir a conferência. Os dados não foram confirmados: '+(err.message||'erro desconhecido'));
+    } finally { setSaving(false); }
   };
 
   const skipToNextEmployee = async () => {
@@ -337,7 +366,11 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         {!activePeriod&&<p>Nenhuma escala ativa. Cadastre funcionários para gerar o primeiro período.</p>}
         {myPeriod&&activePeriod.status!=='submitted'&&<div style={{marginTop:18,padding:16,background:'#f8fafc',borderRadius:10}}>
           <p><b>{activePeriod.status==='assigned'?'Sua semana chegou.':'Continue sua conferência de onde parou.'}</b> Os campos são salvos automaticamente. Você pode sair e retornar em outro plantão.</p>
-          <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="text" placeholder="Digite ASSINAR para confirmar a entrega" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
+          <p className="muted" style={{marginBottom:10}}>Atenção: clique em <b>Confirmar e concluir</b> somente depois de conferir e preencher todos os campos de todos os itens. A conclusão é bloqueada se houver qualquer quantidade pendente.</p>
+          <div className="action-group">
+            <button className="btn secondary" onClick={saveCurrentConference} disabled={saving}><Save size={15}/> Salvar</button>
+            <button className="btn primary" onClick={submitConference} disabled={saving}><CheckCircle2 size={15}/> Confirmar e concluir</button>
+          </div>
         </div>}
         {manager&&activePeriod&&['assigned','in_progress'].includes(activePeriod.status)&&<section className="table-wrap" style={{marginTop:16,padding:16}}>
           <h3>Passar para o próximo responsável</h3>
@@ -398,7 +431,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           </section>
         </>:<p>Área administrativa disponível para farmacêuticos.</p>}
       </div>}
-      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th><th>Troca / motivo</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status==='skipped'?'Não concluída / pulada':p.status}</td><td>{p.status==='skipped'?(p.skippedByName+' · '+p.skipReason):p.reassignmentReason||'—'}</td></tr>)}</tbody></table></div></div>}
+      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Confirmação</th><th>Situação</th><th>Troca / motivo</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status==='skipped'?'Não concluída / pulada':p.status}</td><td>{p.status==='skipped'?(p.skippedByName+' · '+p.skipReason):p.reassignmentReason||'—'}</td></tr>)}</tbody></table></div></div>}
       {tab==='audit'&&manager&&<div><h2>Auditoria de alterações</h2><p className="muted">Registro independente das trocas e alterações de responsável. Exibindo até 500 eventos mais recentes.</p><div className="table-wrap"><table><thead><tr><th>Data / hora</th><th>Evento</th><th>Semana</th><th>Responsável pela ação</th><th>Justificativa</th><th>Detalhes</th></tr></thead><tbody>{auditEvents.map(event=><tr key={event.id}><td>{event.created_at?new Date(event.created_at).toLocaleString('pt-BR'):'—'}</td><td>{event.event_type==='responsible_skipped'?'Responsável pulado':event.event_type==='responsible_change_anticipated'?'Troca antecipada':'Alteração'}</td><td>{br(event.period_id)}</td><td>{event.actor_name||'—'}</td><td>{event.reason||'—'}</td><td>{event.details?.previousEmployeeName||'—'} → {event.details?.nextEmployeeName||'—'}</td></tr>)}</tbody></table>{!auditEvents.length&&<p>Nenhuma alteração auditada até o momento.</p>}</div></div>}
     </>}
     <style>{`
