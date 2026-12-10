@@ -140,9 +140,13 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     setSaving(true);
     setError('');
     try {
-      const latest=await verifyCurrentAssignment();
-      const next={...latest,...patch,id:activePeriod.id,updatedAt:new Date().toISOString()};
-      await write(TABLES.periods,next);
+      const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_save_period',{
+        p_period_id:activePeriod.id,
+        p_expected_employee_id:activePeriod.employeeId,
+        p_entries:patch.entries||{}
+      });
+      if(rpcError) throw rpcError;
+      const next={...data,id:activePeriod.id};
       setPeriods(old=>old.map(p=>p.id===next.id?next:p));
       return true;
     } catch(err) {
@@ -187,15 +191,17 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     }
     setSaving(true);setError('');
     const submittedAt=new Date().toISOString();
-    const completed={...activePeriod,entries,status:'submitted',submittedAt,updatedAt:submittedAt,startedAt:activePeriod.startedAt||submittedAt,actualStart:activePeriod.actualStart||today,signature:{
-      userId:currentUser.id,
-      userName:currentUser.name,
-      signedAt:submittedAt,
-      method:'button_confirmation'
-    }};
+    let completed;
     try {
-      await verifyCurrentAssignment();
-      await write(TABLES.periods,completed);
+      const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_submit_period',{
+        p_period_id:activePeriod.id,
+        p_expected_employee_id:activePeriod.employeeId,
+        p_entries:entries,
+        p_user_id:currentUser.id,
+        p_user_name:currentUser.name
+      });
+      if(rpcError) throw rpcError;
+      completed={...data,id:activePeriod.id};
     } catch(err) {
       setError('Não foi possível concluir a conferência. Os dados não foram confirmados: '+(err.message||'erro desconhecido'));
       setSaving(false);
@@ -219,65 +225,22 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const reason=skipReason.trim();
     if(!reason){setError('Informe o motivo para pular esta semana.');return;}
     const nextStart=addDays(activePeriod.plannedStart,7);
-    const alreadyPlanned=periods.find(p=>p.plannedStart===nextStart);
-    if(alreadyPlanned && !['scheduled','assigned'].includes(alreadyPlanned.status)){
-      setError('A próxima semana já foi iniciada. Não é seguro substituir uma conferência em andamento.');
-      return;
-    }
-    const ordered=employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
-    const currentIndex=ordered.findIndex(e=>e.id===activePeriod.employeeId);
-    const nextDue=addDays(nextStart,6);
-    const available=ordered.filter((e,index)=>{
-      if(e.active===false || e.id===activePeriod.employeeId) return false;
-      const unavailable=(e.unavailable||[]).some(u=>u.start<=nextDue && u.end>=nextStart);
-      return !unavailable && (currentIndex<0 || index>currentIndex);
-    });
-    const wrapped=ordered.filter((e,index)=>{
-      if(e.active===false || e.id===activePeriod.employeeId) return false;
-      const unavailable=(e.unavailable||[]).some(u=>u.start<=nextDue && u.end>=nextStart);
-      return !unavailable && (currentIndex>=0 && index<=currentIndex);
-    });
-    const nextEmployee=[...available,...wrapped][0];
-    if(!nextEmployee){setError('Não há outro auxiliar ativo e disponível para assumir a próxima semana.');return;}
     setSaving(true);setError('');
     try{
-      const {data:latestRow,error:refreshError}=await supabase.from(TABLES.periods).select('data').eq('id',activePeriod.id).maybeSingle();
-      if(refreshError) throw refreshError;
-      const latestPeriod={...(latestRow?.data||{}),id:activePeriod.id};
-      if(latestPeriod.employeeId!==activePeriod.employeeId||!['assigned','in_progress'].includes(latestPeriod.status)) throw new Error('A conferência foi alterada em outra sessão. Atualize a tela antes de tentar novamente.');
-      const now=new Date().toISOString();
-      const skipped={...latestPeriod,status:'skipped',skippedAt:now,skippedBy:currentUser.id,skippedByName:currentUser.name,skipReason:reason,updatedAt:now};
-      const nextPeriod={id:nextStart,plannedStart:nextStart,actualStart:null,dueDate:nextDue,employeeId:nextEmployee.id,employeeName:nextEmployee.name,status:nextStart<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:now,createdBySkip:true,previousPeriodId:latestPeriod.id};
-      const replacementPeriod=alreadyPlanned?{...alreadyPlanned,employeeId:nextEmployee.id,employeeName:nextEmployee.name,reassignedFrom:alreadyPlanned.employeeId,reassignedAt:now,reassignedBy:currentUser.id,reassignmentReason:reason}:nextPeriod;
-      await write(TABLES.periods,skipped);
-      await write(TABLES.periods,replacementPeriod);
-      const latestAfterChange=[...periods.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)).slice(-1)[0];
-      if(latestAfterChange){
-        const {error:cursorError}=await supabase.from('pp_monthly_stock_rotation').upsert({
-          id:'global',
-          last_employee_id:latestAfterChange.employeeId,
-          last_employee_name:latestAfterChange.employeeName,
-          updated_at:now
-        },{onConflict:'id'});
-        if(cursorError) throw cursorError;
-      }
-      await writeAudit({
-        periodId:latestPeriod.id,
-        type:'responsible_skipped',
-        reason,
-        details:{
-          previousEmployeeId:latestPeriod.employeeId,
-          previousEmployeeName:latestPeriod.employeeName,
-          nextEmployeeId:nextEmployee.id,
-          nextEmployeeName:nextEmployee.name,
-          nextPeriodId:replacementPeriod.id,
-          preservedEntries:latestPeriod.entries||{}
-        }
+      const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_skip_period',{
+        p_period_id:activePeriod.id,
+        p_expected_employee_id:activePeriod.employeeId,
+        p_reason:reason,
+        p_actor_user_id:currentUser.id,
+        p_actor_name:currentUser.name
       });
+      if(rpcError) throw rpcError;
+      const skipped={...data.skippedPeriod,id:activePeriod.id};
+      const replacementPeriod={...data.nextPeriod,id:nextStart};
       setPeriods(old=>[...old.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
       setPeriodEntry({});
       setSkipReason('');
-      setNotice('Semana marcada como não concluída. Os lançamentos parciais foram preservados no histórico, e '+nextEmployee.name+' assumirá a semana de '+br(nextStart)+'.');
+      setNotice('Semana marcada como não concluída. Os lançamentos parciais foram preservados no histórico, e '+replacementPeriod.employeeName+' assumirá a semana de '+br(nextStart)+'.');
     }catch(err){setError('Não foi possível pular a semana: '+err.message);}
     finally{setSaving(false);}
   };
@@ -286,52 +249,21 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     if(!manager || !activePeriod || !['assigned','in_progress'].includes(activePeriod.status)) return;
     const reason=anticipationReason.trim();
     if(!reason){setError('Informe o motivo para antecipar a troca do responsável.');return;}
-    const ordered=employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
-    const currentIndex=ordered.findIndex(e=>e.id===activePeriod.employeeId);
-    const due=activePeriod.dueDate||addDays(activePeriod.plannedStart,6);
-    const eligible=ordered.filter(e=>e.active!==false&&e.id!==activePeriod.employeeId&&!((e.unavailable||[]).some(u=>u.start<=due&&u.end>=today)));
-    const after=eligible.filter(e=>ordered.findIndex(x=>x.id===e.id)>currentIndex);
-    const before=eligible.filter(e=>ordered.findIndex(x=>x.id===e.id)<=currentIndex);
-    const nextEmployee=[...after,...before][0];
-    if(!nextEmployee){setError('Não há outro auxiliar ativo e disponível para assumir esta conferência.');return;}
     setSaving(true);setError('');
     try{
-      const {data:latestRow,error:refreshError}=await supabase.from(TABLES.periods).select('data').eq('id',activePeriod.id).maybeSingle();
-      if(refreshError) throw refreshError;
-      const latestPeriod={...(latestRow?.data||{}),id:activePeriod.id};
-      if(latestPeriod.employeeId!==activePeriod.employeeId||!['assigned','in_progress'].includes(latestPeriod.status)) throw new Error('A conferência foi alterada em outra sessão. Atualize a tela antes de tentar novamente.');
-      const now=new Date().toISOString();
-      const reassigned={
-        ...latestPeriod,
-        employeeId:nextEmployee.id,
-        employeeName:nextEmployee.name,
-        reassignedFrom:activePeriod.employeeId,
-        reassignedFromName:activePeriod.employeeName,
-        reassignedAt:now,
-        reassignedBy:currentUser.id,
-        reassignedByName:currentUser.name,
-        reassignmentReason:reason,
-        status:activePeriod.status==='assigned'?'assigned':'in_progress',
-        entries:latestPeriod.entries||{},
-        updatedAt:now
-      };
-      await write(TABLES.periods,reassigned);
-      await writeAudit({
-        periodId:activePeriod.id,
-        type:'responsible_change_anticipated',
-        reason,
-        details:{
-          previousEmployeeId:latestPeriod.employeeId,
-          previousEmployeeName:latestPeriod.employeeName,
-          nextEmployeeId:nextEmployee.id,
-          nextEmployeeName:nextEmployee.name,
-          preservedEntries:latestPeriod.entries||{}
-        }
+      const {data,error:rpcError}=await supabase.rpc('pp_monthly_stock_change_responsible',{
+        p_period_id:activePeriod.id,
+        p_expected_employee_id:activePeriod.employeeId,
+        p_reason:reason,
+        p_actor_user_id:currentUser.id,
+        p_actor_name:currentUser.name
       });
+      if(rpcError) throw rpcError;
+      const reassigned={...data,id:activePeriod.id};
       setPeriods(old=>old.map(p=>p.id===reassigned.id?reassigned:p));
       setPeriodEntry(reassigned.entries||{});
       setAnticipationReason('');
-      setNotice('Troca antecipada registrada. '+nextEmployee.name+' assumiu a conferência atual e os lançamentos anteriores foram preservados.');
+      setNotice('Troca antecipada registrada. '+reassigned.employeeName+' assumiu a conferência atual e os lançamentos anteriores foram preservados.');
     }catch(err){setError('Não foi possível antecipar a troca: '+err.message);}
     finally{setSaving(false);}
   };
