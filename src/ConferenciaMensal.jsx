@@ -43,6 +43,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [itemCode,setItemCode] = useState('');
   const [itemPresentation,setItemPresentation] = useState('');
   const [itemMinimum,setItemMinimum] = useState('');
+  const [editingItemId,setEditingItemId] = useState('');
   const [periodEntry,setPeriodEntry] = useState({});
   const [saving,setSaving] = useState(false);
   const [skipReason,setSkipReason] = useState('');
@@ -261,11 +262,20 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     await write(TABLES.employees,{...employee,active:employee.active===false});
     await load();
   };
-  const addItem = async () => {
+  const resetItemForm = () => {setEditingItemId('');setItemName('');setItemCode('');setItemPresentation('');setItemMinimum('');};
+  const editItem = item => {setEditingItemId(item.id);setItemName(item.name||'');setItemCode(item.code||'');setItemPresentation(item.presentation||'');setItemMinimum(item.minimum===null||item.minimum===undefined?'':String(item.minimum));setError('');setNotice('Editando cadastro: '+item.name);};
+  const saveItem = async () => {
     if(!manager || !itemName.trim() || !itemCode.trim()) return;
-    const record={id:id(),name:itemName.trim(),code:itemCode.trim(),presentation:itemPresentation.trim(),minimum:itemMinimum===''?null:Number(itemMinimum),active:true,createdAt:new Date().toISOString()};
-    try{await write(TABLES.items,record);setItemName('');setItemCode('');setItemPresentation('');setItemMinimum('');await load();}
-    catch(err){setError(err.message);}
+    const existing=items.find(item=>item.id===editingItemId);
+    const record=existing?{...existing,name:itemName.trim(),code:itemCode.trim(),presentation:itemPresentation.trim(),minimum:itemMinimum===''?null:Number(itemMinimum),updatedAt:new Date().toISOString()}:{id:id(),name:itemName.trim(),code:itemCode.trim(),presentation:itemPresentation.trim(),minimum:itemMinimum===''?null:Number(itemMinimum),active:true,createdAt:new Date().toISOString()};
+    try{await write(TABLES.items,record);resetItemForm();setNotice(existing?'Cadastro atualizado com sucesso.':'Item cadastrado com sucesso.');await load();}
+    catch(err){setError('Não foi possível salvar o item: '+err.message);}
+  };
+  const deleteItem = async item => {
+    if(!manager) return;
+    if(!window.confirm('Excluir "'+item.name+'" da lista das próximas conferências? Os registros históricos serão preservados.')) return;
+    try{await write(TABLES.items,{...item,active:false,deletedAt:new Date().toISOString(),deletedBy:currentUser?.id||null});if(editingItemId===item.id)resetItemForm();setNotice('Item removido das próximas conferências. O histórico foi preservado.');await load();}
+    catch(err){setError('Não foi possível excluir o item: '+err.message);}
   };
   const setUnavailable = async (employee,start,end,reason) => {
     if(!manager || !start || !end || end<start) return;
@@ -365,10 +375,13 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
               <input placeholder="Apresentação / tamanho" value={itemPresentation} onChange={e=>setItemPresentation(e.target.value)}/>
               <input type="number" placeholder="Quantidade mínima (opcional)" value={itemMinimum} onChange={e=>setItemMinimum(e.target.value)}/>
             </div>
-            <button className="btn primary" style={{marginTop:10}} onClick={addItem}><Plus size={15}/> Cadastrar item</button>
+            <div className="action-group" style={{marginTop:10}}>
+              <button className="btn primary" disabled={!itemName.trim()||!itemCode.trim()} onClick={saveItem}><Plus size={15}/>{editingItemId?'Salvar alterações':'Cadastrar item'}</button>
+              {editingItemId&&<button className="btn secondary" onClick={resetItemForm}>Cancelar edição</button>}
+            </div>
             <div className="table-wrap">
-              <table><thead><tr><th>Item</th><th>Código Tasy</th><th>Apresentação</th><th>Mínimo</th></tr></thead>
-                <tbody>{items.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.code}</td><td>{i.presentation||'—'}</td><td>{i.minimum??'Não definido'}</td></tr>)}</tbody>
+              <table><thead><tr><th>Item</th><th>Código Tasy</th><th>Apresentação</th><th>Mínimo</th><th>Ações</th></tr></thead>
+                <tbody>{items.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.code}</td><td>{i.presentation||'—'}</td><td>{i.minimum??'Não definido'}</td><td><div className="action-group"><button className="btn secondary" onClick={()=>editItem(i)}>Editar</button><button className="btn secondary" onClick={()=>deleteItem(i)}>Excluir</button></div></td></tr>)}</tbody>
               </table>
             </div>
           </section>
