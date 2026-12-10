@@ -362,7 +362,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     {myPeriod&&activePeriod.status==='assigned'&&<div className="critical-notice-banner"><b>Esta semana é sua, {currentUser.name}!</b><p>Você foi escalado para conferir os materiais e medicamentos de extrema importância da Farmácia do Centro Cirúrgico. Acesse o mapa e comece quando puder.</p></div>}
     {myPeriod&&activePeriod.status==='in_progress'&&(()=>{const left=Math.round((isoDate(activePeriod.dueDate)-isoDate(today))/86400000);return left<=1?<div className="incoming-message-banner"><b>Conferência pendente:</b> {left===1?'falta um dia para o encerramento previsto.':'o prazo previsto terminou e sua conferência ainda não foi enviada.'} Retorne ao mapa e finalize sua checagem.</div>:null})()}
     <div className="action-group" style={{flexWrap:'wrap',marginBottom:16}}>
-      {[['map','Mapa semanal',ClipboardList],['cadastros','Cadastros',Users],['history','Histórico',History],['audit','Auditoria',Activity]].filter(([key])=>key!=='audit'||manager).map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
+      {[['map','Mapa semanal',ClipboardList],['cadastros','Cadastros',Users],['history','Histórico',History],['audit','Auditoria',Activity]].filter(([key])=>(key!=='audit'&&key!=='cadastros')||manager).map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
       <button className="btn secondary" onClick={load}>Atualizar</button>
     </div>
     {loading?<p>Carregando dados...</p>:<>
