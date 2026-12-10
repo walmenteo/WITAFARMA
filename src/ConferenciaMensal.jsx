@@ -28,7 +28,7 @@ const id = () => crypto.randomUUID?.() || String(Date.now()) + Math.random();
 const isManager = user => ['admin','pharmacist','farmaceutico'].includes(user?.role);
 const emptyEntry = () => ({ physical:'', tasy:'', caf:'' });
 
-export default function ConferenciaMensal({ currentUser }) {
+export default function ConferenciaMensal({ currentUser, users = [] }) {
   const [tab,setTab] = useState('map');
   const [employees,setEmployees] = useState([]);
   const [items,setItems] = useState([]);
@@ -36,7 +36,7 @@ export default function ConferenciaMensal({ currentUser }) {
   const [loading,setLoading] = useState(true);
   const [error,setError] = useState('');
   const [notice,setNotice] = useState('');
-  const [employeeName,setEmployeeName] = useState('');
+  const [employeeUserId,setEmployeeUserId] = useState('');
   const [itemName,setItemName] = useState('');
   const [itemCode,setItemCode] = useState('');
   const [itemPresentation,setItemPresentation] = useState('');
@@ -75,7 +75,7 @@ export default function ConferenciaMensal({ currentUser }) {
         if(nextStart && !periodRows.some(x=>x.id===nextStart)){
           generationLock.current=true;
           const dueDate=addDays(sundayOf(nextStart),6);
-          const available=employeeRows.filter(e=>e.active!==false && !(e.unavailable||[]).some(u=>u.start<=nextStart && u.end>=nextStart));
+          const available=employeeRows.filter(e=>e.active!==false && !(e.unavailable||[]).some(u=>u.start<=nextStart && u.end>=dueDate));
           if(available.length){
             const counts=new Map(employeeRows.map(e=>[e.id,periodRows.filter(p=>p.employeeId===e.id).length]));
             const lastIndex=new Map(employeeRows.map(e=>[e.id,Math.max(-1,...periodRows.map((p,index)=>p.employeeId===e.id?index:-1))]));
@@ -101,10 +101,9 @@ export default function ConferenciaMensal({ currentUser }) {
   const currentPeriod = periods.find(p=>p.status !== 'submitted' && p.actualStart <= today && p.dueDate >= today)
     || periods.find(p=>p.status !== 'submitted' && p.plannedStart <= today);
   const activePeriod = currentPeriod || periods.filter(p=>p.status !== 'submitted').slice(-1)[0];
-  const myPeriod = activePeriod?.employeeId === currentUser?.id;
-  const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
   const assignedEmployee = employees.find(e=>e.id===activePeriod?.employeeId);
-
+  const myPeriod = assignedEmployee?.userId === currentUser?.id;
+  const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
   // A geração da escala é automática na sincronização: não existe botão mensal de início.
 
   const savePeriod = async patch => {
@@ -145,9 +144,10 @@ export default function ConferenciaMensal({ currentUser }) {
   };
 
   const addEmployee = async () => {
-    if(!manager || !employeeName.trim()) return;
-    const record={id:id(),name:employeeName.trim(),active:true,unavailable:[],createdAt:new Date().toISOString()};
-    try{await write(TABLES.employees,record);setEmployeeName('');await load();}
+    const linkedUser=users.find(u=>u.id===employeeUserId);
+    if(!manager || !linkedUser) return;
+    const record={id:id(),userId:linkedUser.id,name:linkedUser.name,active:true,unavailable:[],createdAt:new Date().toISOString()};
+    try{await write(TABLES.employees,record);setEmployeeUserId('');await load();}
     catch(err){setError(err.message);}
   };
   const toggleEmployee = async employee => {
@@ -174,8 +174,8 @@ export default function ConferenciaMensal({ currentUser }) {
   return <div className="panel" style={{padding:20}}>
     <div className="page-heading"><div><div className="eyebrow">WITAFARMA · FARMÁCIA CCO</div><h1>Conferência Mensal — Centro Cirúrgico</h1><p>Escala contínua, conferência de estoque e acompanhamento farmacêutico.</p></div><button className="btn secondary" onClick={openPrint}><Printer size={16}/> Imprimir mapa</button></div>
     {error&&<div className="critical-notice-banner" role="alert">{error}</div>}{notice&&<div className="incoming-message-banner">{notice}</div>}
-    {activePeriod?.employeeId===currentUser?.id&&activePeriod.status==='assigned'&&<div className="critical-notice-banner"><b>Esta semana é sua, {currentUser.name}!</b><p>Você foi escalado para conferir os materiais e medicamentos de extrema importância da Farmácia do Centro Cirúrgico. Acesse o mapa e comece quando puder.</p></div>}
-    {activePeriod?.employeeId===currentUser?.id&&activePeriod.status==='in_progress'&&(()=>{const left=Math.round((isoDate(activePeriod.dueDate)-isoDate(today))/86400000);return left<=1?<div className="incoming-message-banner"><b>Conferência pendente:</b> {left===1?'falta um dia para o encerramento previsto.':'o prazo previsto terminou e sua conferência ainda não foi enviada.'} Retorne ao mapa e finalize sua checagem.</div>:null})()}
+    {myPeriod&&activePeriod.status==='assigned'&&<div className="critical-notice-banner"><b>Esta semana é sua, {currentUser.name}!</b><p>Você foi escalado para conferir os materiais e medicamentos de extrema importância da Farmácia do Centro Cirúrgico. Acesse o mapa e comece quando puder.</p></div>}
+    {myPeriod&&activePeriod.status==='in_progress'&&(()=>{const left=Math.round((isoDate(activePeriod.dueDate)-isoDate(today))/86400000);return left<=1?<div className="incoming-message-banner"><b>Conferência pendente:</b> {left===1?'falta um dia para o encerramento previsto.':'o prazo previsto terminou e sua conferência ainda não foi enviada.'} Retorne ao mapa e finalize sua checagem.</div>:null})()}
     <div className="action-group" style={{flexWrap:'wrap',marginBottom:16}}>
       {[['map','Mapa mensal',ClipboardList],['employees','Funcionários',Users],['items','Materiais e medicamentos',Activity],['history','Histórico',History]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
       <button className="btn secondary" onClick={load}>Atualizar</button>
@@ -184,7 +184,7 @@ export default function ConferenciaMensal({ currentUser }) {
       {tab==='map'&&<div className="table-wrap">
         <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:12}}><div><h2>Mapa de conferência</h2><p className="muted">Período semanal: {activePeriod?br(activePeriod.actualStart)+' a '+br(activePeriod.dueDate):br(weekStart)+' a '+br(weekEnd)}</p><p className="muted">Responsável: <b>{assignedEmployee?.name||'Escala ainda não gerada'}</b> · Situação: <b>{activePeriod?.status==='submitted'?'Entregue':activePeriod?.status==='in_progress'?'Em andamento':'Aguardando início'}</b></p></div>{manager&&<span className="muted">A próxima semana é criada automaticamente após a entrega.</span>}</div>
         <table><thead><tr><th>Material / medicamento</th><th>Código Tasy</th><th>Apresentação</th><th>Físico</th><th>Sistema</th><th>CAF</th></tr></thead><tbody>
-          {rows.map(({item,entry})=><tr key={item.id}><td><b>{item.name}</b>{item.minimum!==null&&item.minimum!==undefined&&<small style={{display:'block'}}>Mínimo: {item.minimum}</small>}</td><td>{item.code}</td><td>{item.presentation||'—'}</td>{['physical','tasy','caf'].map(field=><td key={field}>{activePeriod?.employeeId===currentUser?.id&&activePeriod.status!=='submitted'?<input type="number" min="0" step="any" value={entry[field]??''} onChange={e=>updateEntry(item.id,field,e.target.value)} style={{width:82}}/>:entry[field]||'—'}</td>)}</tr>)}
+          {rows.map(({item,entry})=><tr key={item.id}><td><b>{item.name}</b>{item.minimum!==null&&item.minimum!==undefined&&<small style={{display:'block'}}>Mínimo: {item.minimum}</small>}</td><td>{item.code}</td><td>{item.presentation||'—'}</td>{['physical','tasy','caf'].map(field=><td key={field}>{myPeriod&&activePeriod.status!=='submitted'?<input type="number" min="0" step="any" value={entry[field]??''} onChange={e=>updateEntry(item.id,field,e.target.value)} style={{width:82}}/>:entry[field]||'—'}</td>)}</tr>)}
         </tbody></table>
         {!activePeriod&&<p>Nenhuma escala ativa. Cadastre funcionários para gerar o primeiro período.</p>}
         {activePeriod?.employeeId===currentUser?.id&&activePeriod.status!=='submitted'&&<div style={{marginTop:18,padding:16,background:'#f8fafc',borderRadius:10}}>
@@ -193,7 +193,7 @@ export default function ConferenciaMensal({ currentUser }) {
         </div>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
       </div>}
-      {tab==='employees'&&<div><h2>Funcionários da Farmácia do Centro Cirúrgico</h2>{manager?<><div className="action-group"><input placeholder="Nome do funcionário" value={employeeName} onChange={e=>setEmployeeName(e.target.value)}/><button className="btn primary" onClick={addEmployee}><Plus size={15}/> Adicionar funcionário</button></div><div className="table-wrap"><table><thead><tr><th>Funcionário</th><th>Situação</th><th>Indisponibilidade</th><th>Ação</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.active===false?'Inativo':'Ativo'}</td><td>{(e.unavailable||[]).map(u=>u.reason+': '+br(u.start)+' a '+br(u.end)).join(' · ')||'—'}</td><td><button className="btn secondary" onClick={()=>toggleEmployee(e)}>{e.active===false?'Reativar':'Inativar'}</button></td></tr>)}</tbody></table></div><EmployeeAbsence employees={employees} onSave={setUnavailable}/></>:<p>Área administrativa disponível para farmacêuticos.</p>}</div>}
+      {tab==='employees'&&<div><h2>Funcionários da Farmácia do Centro Cirúrgico</h2>{manager?<><div className="action-group"><select value={employeeUserId} onChange={e=>setEmployeeUserId(e.target.value)}><option value="">Vincular a usuário do WITAFARMA</option>{users.filter(u=>u.active!==false && u.role!=='admin').map(u=><option key={u.id} value={u.id}>{u.name} · {u.username}</option>)}</select><button className="btn primary" disabled={!employeeUserId} onClick={addEmployee}><Plus size={15}/> Adicionar funcionário</button></div><div className="table-wrap"><table><thead><tr><th>Funcionário</th><th>Situação</th><th>Indisponibilidade</th><th>Ação</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td>{e.name}<small style={{display:'block'}}>Conta: {users.find(u=>u.id===e.userId)?.username||'Conta não localizada'}</small></td><td>{e.active===false?'Inativo':'Ativo'}</td><td>{(e.unavailable||[]).map(u=>u.reason+': '+br(u.start)+' a '+br(u.end)).join(' · ')||'—'}</td><td><button className="btn secondary" onClick={()=>toggleEmployee(e)}>{e.active===false?'Reativar':'Inativar'}</button></td></tr>)}</tbody></table></div><EmployeeAbsence employees={employees} onSave={setUnavailable}/></>:<p>Área administrativa disponível para farmacêuticos.</p>}</div>}
       {tab==='items'&&<div><h2>Materiais e medicamentos de extrema importância</h2>{manager?<><div className="form-grid"><input placeholder="Nome do item" value={itemName} onChange={e=>setItemName(e.target.value)}/><input placeholder="Código Tasy" value={itemCode} onChange={e=>setItemCode(e.target.value)}/><input placeholder="Apresentação / tamanho" value={itemPresentation} onChange={e=>setItemPresentation(e.target.value)}/><input type="number" placeholder="Quantidade mínima (opcional)" value={itemMinimum} onChange={e=>setItemMinimum(e.target.value)}/></div><button className="btn primary" style={{marginTop:10}} onClick={addItem}><Plus size={15}/> Cadastrar item</button><div className="table-wrap"><table><thead><tr><th>Item</th><th>Código</th><th>Apresentação</th><th>Mínimo</th></tr></thead><tbody>{items.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.code}</td><td>{i.presentation}</td><td>{i.minimum??'Não definido'}</td></tr>)}</tbody></table></div></>:<p>Cadastro disponível para farmacêuticos.</p>}</div>}
       {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status}</td></tr>)}</tbody></table></div></div>}
     </>}
