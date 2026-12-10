@@ -900,6 +900,31 @@ export default function App() {
     }
   };
 
+  const createConferenceNotice = async ({ period, employee, alerts }) => {
+    if (!period || !Array.isArray(alerts) || !alerts.length) return;
+    const lines = alerts.map(item => {
+      const flags = [item.divergence ? 'divergência físico × Tasy' : '', item.shortage ? 'estoque zerado/abaixo do mínimo' : ''].filter(Boolean).join(' e ');
+      return `• ${item.name} (Tasy ${item.code || 'sem código'}): ${flags}. Físico: ${item.physical}; Tasy: ${item.tasy}; CAF: ${item.caf}.`;
+    });
+    const notice = normalizeNotice({
+      id: 'monthly-stock-' + period.id,
+      title: 'Conferência CCO: divergências/estoque crítico',
+      body: `Semana de ${dateBR(period.plannedStart)} a ${dateBR(period.dueDate)}. Responsável: ${employee?.name || period.employeeName}.\\n\\n${lines.join('\\n')}`,
+      audience: 'pharmacists',
+      authorId: 'system-monthly-stock',
+      authorName: 'WITAFARMA · Conferência Mensal',
+      authorRole: 'Sistema',
+      createdAt: stamp(),
+      active: true,
+      readBy: []
+    });
+    setNotices(old => {
+      const next = [notice, ...old.filter(item => item.id !== notice.id)];
+      if (hydratedRef.current) upsertItem('pp_notices', notice).catch(() => {});
+      return next;
+    });
+  };
+
   const createNotice = async ({ title, body, audience }) => {
     const canCreate = Boolean(pharmacist);
     if (!current || !canCreate) return;
@@ -1741,7 +1766,7 @@ export default function App() {
               }}
             />
           )}
-          {page === 'conferencia-mensal' && <ConferenciaMensal currentUser={current} users={users} />}
+          {page === 'conferencia-mensal' && <ConferenciaMensal currentUser={current} users={users} onConferenceSubmitted={createConferenceNotice} />}
           {String(page).startsWith('validity') && (
             <ValidityManagement
               currentUser={current}
@@ -2071,6 +2096,7 @@ function NoticeBoard({
   const isTargetUser = notice => {
     if (!currentUser || currentUser.active === false) return false;
     if (notice.audience === 'aux') return isAuxRole(currentUser.role);
+    if (notice.audience === 'pharmacists') return isPharmacistOrAdminRole(currentUser.role);
     return true;
   };
 
