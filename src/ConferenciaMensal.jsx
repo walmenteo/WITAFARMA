@@ -46,6 +46,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [signaturePassword,setSignaturePassword] = useState('');
   const [saving,setSaving] = useState(false);
   const [skipReason,setSkipReason] = useState('');
+  const [selectedMonth,setSelectedMonth] = useState(todayISO().slice(0,7));
   const generationLock = useRef(false);
   const manager = isManager(currentUser);
   const today = todayISO();
@@ -66,34 +67,37 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       setEmployees(employeeRows); setItems(itemRows); setPeriods(periodRows);
       // Gera automaticamente o primeiro período ou o próximo após a entrega, sem botão de start mensal.
       if(employeeRows.length && !generationLock.current){
-        const unfinished=periodRows.find(x=>x.status!=='submitted');
-        const last=periodRows[periodRows.length-1];
-        let nextStart=null;
-        if(!periodRows.length) nextStart=weekStart;
-        else if(!unfinished && last?.status==='submitted'){
-          const submittedDate=String(last.submittedAt||'').slice(0,10)||last.dueDate;
-          nextStart=submittedDate>last.dueDate?submittedDate:addDays(last.dueDate,1);
-        }
-        if(nextStart && !periodRows.some(x=>x.id===nextStart)){
-          generationLock.current=true;
-          const dueDate=addDays(sundayOf(nextStart),6);
-          const available=employeeRows.filter(e=>e.active!==false && !(e.unavailable||[]).some(u=>u.start<=nextStart && u.end>=dueDate));
-          if(available.length){
-            const counts=new Map(employeeRows.map(e=>[e.id,periodRows.filter(p=>p.employeeId===e.id).length]));
-            const lastIndex=new Map(employeeRows.map(e=>[e.id,Math.max(-1,...periodRows.map((p,index)=>p.employeeId===e.id?index:-1))]));
-            const chosen=[...available].sort((a,b)=>(counts.get(a.id)-counts.get(b.id))||(lastIndex.get(a.id)-lastIndex.get(b.id))||a.name.localeCompare(b.name,'pt-BR'))[0];
-            const next={id:nextStart,plannedStart:nextStart,actualStart:nextStart,dueDate,employeeId:chosen.id,employeeName:chosen.name,status:'assigned',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:new Date().toISOString()};
+        const monthStart=isoDate(selectedMonth+'-01');
+        const monthEnd=new Date(monthStart.getFullYear(),monthStart.getMonth()+1,0,12);
+        let cursor=sundayOf(selectedMonth+'-01');
+        const planned=[...periodRows];
+        let previousEmployeeId=planned.slice().sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)).at(-1)?.employeeId||null;
+        while(isoDate(cursor)<=monthEnd){
+          if(cursor>=weekStart && !planned.some(x=>x.plannedStart===cursor)){
+            const dueDate=addDays(cursor,6);
+            const eligible=employeeRows.filter(e=>e.active!==false && !(e.unavailable||[]).some(u=>u.start<=dueDate && u.end>=cursor));
+            if(!eligible.length) break;
+            const previousIndex=employeeRows.findIndex(e=>e.id===previousEmployeeId);
+            const after=eligible.filter(e=>employeeRows.findIndex(x=>x.id===e.id)>previousIndex);
+            const before=eligible.filter(e=>employeeRows.findIndex(x=>x.id===e.id)<=previousIndex);
+            const chosen=(previousEmployeeId?[...after,...before]:eligible)[0];
+            const next={id:cursor,plannedStart:cursor,actualStart:null,dueDate,employeeId:chosen.id,employeeName:chosen.name,status:cursor<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:new Date().toISOString()};
             const {error:writeError}=await supabase.from(TABLES.periods).upsert({id:next.id,data:next,updated_at:new Date().toISOString()},{onConflict:'id'});
             if(writeError) throw writeError;
-            setPeriods([...periodRows,next].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+            planned.push(next); previousEmployeeId=chosen.id;
+          } else {
+            const existing=planned.find(x=>x.plannedStart===cursor);
+            if(existing) previousEmployeeId=existing.employeeId;
           }
-          generationLock.current=false;
+          cursor=addDays(cursor,7);
         }
+        setPeriods(planned.sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+        generationLock.current=false;
       }
     } catch (err) {
       setError('Não foi possível carregar a Conferência Mensal. Verifique se a migração SQL foi aplicada no Supabase. ' + (err.message || ''));
     } finally { setLoading(false); }
-  },[]);
+  },[selectedMonth]);
   useEffect(()=>{load();},[load]);
 
   const write = async (table, record) => {
@@ -153,8 +157,9 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const reason=skipReason.trim();
     if(!reason){setError('Informe o motivo para passar a conferência ao próximo responsável.');return;}
     const nextStart=addDays(activePeriod.plannedStart,7);
-    if(periods.some(p=>p.plannedStart===nextStart)){
-      setError('Já existe uma escala para a semana seguinte. Atualize o mapa antes de fazer a troca.');
+    const alreadyPlanned=periods.find(p=>p.plannedStart===nextStart);
+    if(alreadyPlanned && !['scheduled','assigned'].includes(alreadyPlanned.status)){
+      setError('A próxima semana já foi iniciada. Não é seguro substituir uma conferência em andamento.');
       return;
     }
     const ordered=employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
@@ -177,9 +182,10 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       const now=new Date().toISOString();
       const skipped={...activePeriod,status:'skipped',skippedAt:now,skippedBy:currentUser.id,skippedByName:currentUser.name,skipReason:reason,updatedAt:now};
       const nextPeriod={id:nextStart,plannedStart:nextStart,actualStart:null,dueDate:nextDue,employeeId:nextEmployee.id,employeeName:nextEmployee.name,status:nextStart<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:now,createdBySkip:true,previousPeriodId:activePeriod.id};
+      const replacementPeriod=alreadyPlanned?{...alreadyPlanned,employeeId:nextEmployee.id,employeeName:nextEmployee.name,reassignedFrom:alreadyPlanned.employeeId,reassignedAt:now,reassignedBy:currentUser.id,reassignmentReason:reason}:nextPeriod;
       await write(TABLES.periods,skipped);
-      await write(TABLES.periods,nextPeriod);
-      setPeriods(old=>[...old.filter(p=>p.id!==skipped.id),skipped,nextPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+      await write(TABLES.periods,replacementPeriod);
+      setPeriods(old=>[...old.filter(p=>p.id!==skipped.id&&p.id!==replacementPeriod.id),skipped,replacementPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
       setPeriodEntry({});
       setSkipReason('');
       setNotice('Responsável alterado. O trabalho parcial foi preservado no histórico e '+nextEmployee.name+' foi escalado para '+br(nextStart)+'.');
@@ -227,7 +233,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     </div>
     {loading?<p>Carregando dados...</p>:<>
       {tab==='map'&&<div className="table-wrap">
-        <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:12}}><div><h2>Mapa de conferência</h2><p className="muted">Período semanal: {activePeriod?br(activePeriod.actualStart)+' a '+br(activePeriod.dueDate):br(weekStart)+' a '+br(weekEnd)}</p><p className="muted">Responsável: <b>{assignedEmployee?.name||'Escala ainda não gerada'}</b> · Situação: <b>{activePeriod?.status==='submitted'?'Entregue':activePeriod?.status==='in_progress'?'Em andamento':'Aguardando início'}</b></p></div>{manager&&<span className="muted">A próxima semana é criada automaticamente após a entrega.</span>}</div>
+        <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:12}}><div><div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:10,flexWrap:'wrap',marginBottom:12}}><div><h2>Mapa mensal de responsáveis</h2><p className="muted">Planejamento semanal completo, domingo a sábado.</p></div><div className="action-group"><button className="btn secondary" onClick={()=>setSelectedMonth(m=>{const d=isoDate(m+'-01');d.setMonth(d.getMonth()-1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');})}>Mês anterior</button><b>{isoDate(selectedMonth+'-01')?.toLocaleDateString('pt-BR',{month:'long',year:'numeric'})}</b><button className="btn secondary" onClick={()=>setSelectedMonth(m=>{const d=isoDate(m+'-01');d.setMonth(d.getMonth()+1);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');})}>Próximo mês</button></div></div><div className="table-wrap" style={{marginBottom:20}}><table><thead><tr><th>Semana</th><th>Responsável</th><th>Período</th><th>Situação</th><th>Entrega / motivo</th></tr></thead><tbody>{periods.filter(p=>p.plannedStart<=addDays(sundayOf(selectedMonth+'-01'),35)&&p.dueDate>=sundayOf(selectedMonth+'-01')&&p.plannedStart<=selectedMonth+'-31').map(p=><tr key={'plan-'+p.id}><td>{'Semana '+(Math.floor((isoDate(p.plannedStart)-isoDate(sundayOf(selectedMonth+'-01')))/604800000)+1)}</td><td><b>{p.employeeName||employees.find(e=>e.id===p.employeeId)?.name||'—'}</b></td><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.status==='submitted'?'Entregue':p.status==='in_progress'?'Em andamento':p.status==='skipped'?'Interrompida / pulada':p.status==='scheduled'?'Programada':'Aguardando início'}</td><td>{p.status==='skipped'?(p.skippedByName+' · '+p.skipReason):p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td></tr>)}</tbody></table></div><h2>Conferência da semana atual</h2><p className="muted">Período semanal: {activePeriod?br(activePeriod.actualStart)+' a '+br(activePeriod.dueDate):br(weekStart)+' a '+br(weekEnd)}</p><p className="muted">Responsável: <b>{assignedEmployee?.name||'Escala ainda não gerada'}</b> · Situação: <b>{activePeriod?.status==='submitted'?'Entregue':activePeriod?.status==='in_progress'?'Em andamento':'Aguardando início'}</b></p></div>{manager&&<span className="muted">O planejamento mensal fica salvo e pode ser consultado pela navegação acima.</span>}</div>
         <table><thead><tr><th>Material / medicamento</th><th>Código Tasy</th><th>Apresentação</th><th>Físico</th><th>Sistema</th><th>CAF</th></tr></thead><tbody>
           {rows.map(({item,entry})=><tr key={item.id}><td><b>{item.name}</b>{item.minimum!==null&&item.minimum!==undefined&&<small style={{display:'block'}}>Mínimo: {item.minimum}</small>}</td><td>{item.code}</td><td>{item.presentation||'—'}</td>{['physical','tasy','caf'].map(field=><td key={field}>{myPeriod&&activePeriod.status!=='submitted'?<input type="number" min="0" step="any" value={entry[field]??''} onChange={e=>updateEntry(item.id,field,e.target.value)} style={{width:82}}/>:entry[field]||'—'}</td>)}</tr>)}
         </tbody></table>
