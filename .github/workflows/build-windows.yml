@@ -1,0 +1,37 @@
+name: Gerar pacote manual do WITAFARMA para Cloudflare Pages
+
+on:
+  # Build somente quando solicitado manualmente após a conclusão e validação integral.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-web:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar código
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+      - name: Gerar versão web
+        run: npm run build
+      - name: Conferir arquivos publicados
+        run: |
+          test -f dist/index.html
+          test -f dist/_redirects
+      - name: Preparar ZIP para upload manual no Cloudflare
+        run: cd dist && zip -r ../WITAFARMA-CLOUDFLARE.zip .
+      - name: Disponibilizar pacote para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: WITAFARMA-CLOUDFLARE
+          path: WITAFARMA-CLOUDFLARE.zip
+          if-no-files-found: error
+          retention-days: 30
