@@ -146,7 +146,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   useEffect(()=>{
     if(!activePeriod || assignedEmployee?.userId!==currentUser?.id || activePeriod.status==='submitted') return;
     if(!Object.keys(periodEntry).length) return;
-    const timer=setTimeout(()=>savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString()}),500);
+    const timer=setTimeout(()=>savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString(),actualStart:activePeriod.actualStart||today}),500);
     return ()=>clearTimeout(timer);
   // Debounce para não disparar uma gravação no Supabase a cada tecla.
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -159,7 +159,8 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const saved=await savePeriod({
       entries,
       status:'in_progress',
-      startedAt:activePeriod.startedAt||new Date().toISOString()
+      startedAt:activePeriod.startedAt||new Date().toISOString(),
+      actualStart:activePeriod.actualStart||today
     });
     if(saved) setNotice('Conferência salva. Ela continua em andamento e ainda não foi concluída.');
   };
@@ -175,7 +176,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     }
     setSaving(true);setError('');
     const submittedAt=new Date().toISOString();
-    const completed={...activePeriod,entries,status:'submitted',submittedAt,updatedAt:submittedAt,signature:{
+    const completed={...activePeriod,entries,status:'submitted',submittedAt,updatedAt:submittedAt,startedAt:activePeriod.startedAt||submittedAt,actualStart:activePeriod.actualStart||today,signature:{
       userId:currentUser.id,
       userName:currentUser.name,
       signedAt:submittedAt,
