@@ -1,7 +1,6 @@
 name: Gerar pacote manual do WITAFARMA para Cloudflare Pages
 
 on:
-  # Build somente quando solicitado manualmente após a conclusão e validação integral.
   workflow_dispatch:
 
 permissions:
@@ -11,8 +10,10 @@ jobs:
   build-web:
     runs-on: ubuntu-latest
     steps:
-      - name: Baixar código
+      - name: Baixar código da Conferência Semanal
         uses: actions/checkout@v4
+        with:
+          ref: feature/conferencia-mensal-centro-cirurgico
       - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
@@ -21,7 +22,7 @@ jobs:
       - name: Instalar dependências
         run: npm install --no-audit --no-fund
       - name: Gerar versão web
-        run: npm run build
+        run: node ./node_modules/vite/bin/vite.js build
       - name: Conferir arquivos publicados
         run: |
           test -f dist/index.html
