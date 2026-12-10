@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from './supabaseClient';
 import { Activity, Bell, CheckCircle2, ClipboardList, Download, History, Plus, Printer, Save, Settings2, Users, XCircle } from 'lucide-react';
 
@@ -44,6 +44,7 @@ export default function ConferenciaMensal({ currentUser }) {
   const [periodEntry,setPeriodEntry] = useState({});
   const [signaturePassword,setSignaturePassword] = useState('');
   const [saving,setSaving] = useState(false);
+  const generationLock = useRef(false);
   const manager = isManager(currentUser);
   const today = todayISO();
   const weekStart = sundayOf(today);
@@ -57,9 +58,36 @@ export default function ConferenciaMensal({ currentUser }) {
       ));
       for (const result of [e,i,p]) if (result.error) throw result.error;
       const unpack = result => (result.data || []).map(row => ({...(row.data || {}),id:row.id}));
-      setEmployees(unpack(e).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));
-      setItems(unpack(i).filter(x=>x.active !== false).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));
-      setPeriods(unpack(p).sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+      const employeeRows=unpack(e).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+      const itemRows=unpack(i).filter(x=>x.active !== false).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+      const periodRows=unpack(p).sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart));
+      setEmployees(employeeRows); setItems(itemRows); setPeriods(periodRows);
+      // Gera automaticamente o primeiro período ou o próximo após a entrega, sem botão de start mensal.
+      if(employeeRows.length && !generationLock.current){
+        const unfinished=periodRows.find(x=>x.status!=='submitted');
+        const last=periodRows[periodRows.length-1];
+        let nextStart=null;
+        if(!periodRows.length) nextStart=weekStart;
+        else if(!unfinished && last?.status==='submitted'){
+          const submittedDate=String(last.submittedAt||'').slice(0,10)||last.dueDate;
+          nextStart=submittedDate>last.dueDate?submittedDate:addDays(last.dueDate,1);
+        }
+        if(nextStart && !periodRows.some(x=>x.id===nextStart)){
+          generationLock.current=true;
+          const dueDate=addDays(sundayOf(nextStart),6);
+          const available=employeeRows.filter(e=>e.active!==false && !(e.unavailable||[]).some(u=>u.start<=nextStart && u.end>=nextStart));
+          if(available.length){
+            const counts=new Map(employeeRows.map(e=>[e.id,periodRows.filter(p=>p.employeeId===e.id).length]));
+            const lastIndex=new Map(employeeRows.map(e=>[e.id,Math.max(-1,...periodRows.map((p,index)=>p.employeeId===e.id?index:-1))]));
+            const chosen=[...available].sort((a,b)=>(counts.get(a.id)-counts.get(b.id))||(lastIndex.get(a.id)-lastIndex.get(b.id))||a.name.localeCompare(b.name,'pt-BR'))[0];
+            const next={id:nextStart,plannedStart:nextStart,actualStart:nextStart,dueDate,employeeId:chosen.id,employeeName:chosen.name,status:'assigned',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:new Date().toISOString()};
+            const {error:writeError}=await supabase.from(TABLES.periods).upsert({id:next.id,data:next,updated_at:new Date().toISOString()},{onConflict:'id'});
+            if(writeError) throw writeError;
+            setPeriods([...periodRows,next].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+          }
+          generationLock.current=false;
+        }
+      }
     } catch (err) {
       setError('Não foi possível carregar a Conferência Mensal. Verifique se a migração SQL foi aplicada no Supabase. ' + (err.message || ''));
     } finally { setLoading(false); }
@@ -77,24 +105,7 @@ export default function ConferenciaMensal({ currentUser }) {
   const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
   const assignedEmployee = employees.find(e=>e.id===activePeriod?.employeeId);
 
-  const createPeriod = async () => {
-    if(!manager) return;
-    const unfinished = periods.find(p=>p.status !== 'submitted');
-    if(unfinished) { setNotice('A conferência anterior ainda não foi entregue. A próxima pessoa será liberada após a assinatura.'); return; }
-    const available = employees.filter(e=>e.active !== false && !(e.unavailable||[]).some(u=>u.start<=weekStart && u.end>=weekStart));
-    if(!available.length) { setError('Cadastre ao menos um funcionário ativo e disponível.'); return; }
-    const counts = new Map(employees.map(e=>[e.id,periods.filter(p=>p.employeeId===e.id).length]));
-    const last = new Map(employees.map(e=>[e.id,Math.max(-1,...periods.map((p,index)=>p.employeeId===e.id?index:-1))]));
-    const chosen = [...available].sort((a,b)=>(counts.get(a.id)-counts.get(b.id)) || (last.get(a.id)-last.get(b.id)) || a.name.localeCompare(b.name,'pt-BR'))[0];
-    const record = {id:weekStart,plannedStart:weekStart,actualStart:weekStart,dueDate:weekEnd,employeeId:chosen.id,employeeName:chosen.name,status:'assigned',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:new Date().toISOString()};
-    await write(TABLES.periods,record); await load(); setNotice('Escala semanal gerada para '+chosen.name+'.');
-  };
-
-  useEffect(()=>{
-    if(!loading && manager && !periods.length && employees.length) createPeriod().catch(err=>setError(err.message));
-  // Geração inicial única: não altera períodos já existentes.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[loading,employees.length,periods.length]);
+  // A geração da escala é automática na sincronização: não existe botão mensal de início.
 
   const savePeriod = async patch => {
     if(!activePeriod) return;
@@ -107,8 +118,15 @@ export default function ConferenciaMensal({ currentUser }) {
   const updateEntry = (itemId,field,value) => {
     const next={...periodEntry,[itemId]:{...(periodEntry[itemId]||activePeriod?.entries?.[itemId]||emptyEntry()),[field]:value}};
     setPeriodEntry(next);
-    if(activePeriod) savePeriod({entries:{...(activePeriod.entries||{}),...next},status:activePeriod.status==='assigned'?'in_progress':activePeriod.status,startedAt:activePeriod.startedAt||new Date().toISOString()});
   };
+  useEffect(()=>{
+    if(!activePeriod || activePeriod.employeeId!==currentUser?.id || activePeriod.status==='submitted') return;
+    if(!Object.keys(periodEntry).length) return;
+    const timer=setTimeout(()=>savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString()}),500);
+    return ()=>clearTimeout(timer);
+  // Debounce para não disparar uma gravação no Supabase a cada tecla.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[periodEntry]);
   useEffect(()=>{setPeriodEntry(activePeriod?.entries||{});},[activePeriod?.id]);
 
   const startConference = async () => {
@@ -156,13 +174,15 @@ export default function ConferenciaMensal({ currentUser }) {
   return <div className="panel" style={{padding:20}}>
     <div className="page-heading"><div><div className="eyebrow">WITAFARMA · FARMÁCIA CCO</div><h1>Conferência Mensal — Centro Cirúrgico</h1><p>Escala contínua, conferência de estoque e acompanhamento farmacêutico.</p></div><button className="btn secondary" onClick={openPrint}><Printer size={16}/> Imprimir mapa</button></div>
     {error&&<div className="critical-notice-banner" role="alert">{error}</div>}{notice&&<div className="incoming-message-banner">{notice}</div>}
+    {activePeriod?.employeeId===currentUser?.id&&activePeriod.status==='assigned'&&<div className="critical-notice-banner"><b>Esta semana é sua, {currentUser.name}!</b><p>Você foi escalado para conferir os materiais e medicamentos de extrema importância da Farmácia do Centro Cirúrgico. Acesse o mapa e comece quando puder.</p></div>}
+    {activePeriod?.employeeId===currentUser?.id&&activePeriod.status==='in_progress'&&(()=>{const left=Math.round((isoDate(activePeriod.dueDate)-isoDate(today))/86400000);return left<=1?<div className="incoming-message-banner"><b>Conferência pendente:</b> {left===1?'falta um dia para o encerramento previsto.':'o prazo previsto terminou e sua conferência ainda não foi enviada.'} Retorne ao mapa e finalize sua checagem.</div>:null})()}
     <div className="action-group" style={{flexWrap:'wrap',marginBottom:16}}>
       {[['map','Mapa mensal',ClipboardList],['employees','Funcionários',Users],['items','Materiais e medicamentos',Activity],['history','Histórico',History]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
       <button className="btn secondary" onClick={load}>Atualizar</button>
     </div>
     {loading?<p>Carregando dados...</p>:<>
       {tab==='map'&&<div className="table-wrap">
-        <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:12}}><div><h2>Mapa de conferência</h2><p className="muted">Período semanal: {activePeriod?br(activePeriod.actualStart)+' a '+br(activePeriod.dueDate):br(weekStart)+' a '+br(weekEnd)}</p><p className="muted">Responsável: <b>{assignedEmployee?.name||'Escala ainda não gerada'}</b> · Situação: <b>{activePeriod?.status==='submitted'?'Entregue':activePeriod?.status==='in_progress'?'Em andamento':'Aguardando início'}</b></p></div>{manager&&<button className="btn primary" onClick={()=>createPeriod().catch(err=>setError(err.message))}><Plus size={15}/> Gerar próxima semana</button>}</div>
+        <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:12}}><div><h2>Mapa de conferência</h2><p className="muted">Período semanal: {activePeriod?br(activePeriod.actualStart)+' a '+br(activePeriod.dueDate):br(weekStart)+' a '+br(weekEnd)}</p><p className="muted">Responsável: <b>{assignedEmployee?.name||'Escala ainda não gerada'}</b> · Situação: <b>{activePeriod?.status==='submitted'?'Entregue':activePeriod?.status==='in_progress'?'Em andamento':'Aguardando início'}</b></p></div>{manager&&<span className="muted">A próxima semana é criada automaticamente após a entrega.</span>}</div>
         <table><thead><tr><th>Material / medicamento</th><th>Código Tasy</th><th>Apresentação</th><th>Físico</th><th>Sistema</th><th>CAF</th></tr></thead><tbody>
           {rows.map(({item,entry})=><tr key={item.id}><td><b>{item.name}</b>{item.minimum!==null&&item.minimum!==undefined&&<small style={{display:'block'}}>Mínimo: {item.minimum}</small>}</td><td>{item.code}</td><td>{item.presentation||'—'}</td>{['physical','tasy','caf'].map(field=><td key={field}>{activePeriod?.employeeId===currentUser?.id&&activePeriod.status!=='submitted'?<input type="number" min="0" step="any" value={entry[field]??''} onChange={e=>updateEntry(item.id,field,e.target.value)} style={{width:82}}/>:entry[field]||'—'}</td>)}</tr>)}
         </tbody></table>
