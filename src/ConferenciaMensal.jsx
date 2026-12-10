@@ -1,0 +1,193 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from './supabaseClient';
+import { Activity, Bell, CheckCircle2, ClipboardList, Download, History, Plus, Printer, Save, Settings2, Users, XCircle } from 'lucide-react';
+
+const TABLES = {
+  employees: 'pp_monthly_stock_employees',
+  items: 'pp_monthly_stock_items',
+  periods: 'pp_monthly_stock_periods'
+};
+const todayISO = () => {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth()+1).padStart(2,'0'), String(d.getDate()).padStart(2,'0')].join('-');
+};
+const isoDate = value => {
+  const [y,m,d] = String(value || '').slice(0,10).split('-').map(Number);
+  return y && m && d ? new Date(y,m-1,d,12) : null;
+};
+const addDays = (value, days) => {
+  const d = isoDate(value); d.setDate(d.getDate()+days);
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+};
+const sundayOf = value => {
+  const d = isoDate(value); d.setDate(d.getDate()-d.getDay());
+  return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+};
+const br = value => isoDate(value)?.toLocaleDateString('pt-BR') || '—';
+const id = () => crypto.randomUUID?.() || String(Date.now()) + Math.random();
+const isManager = user => ['admin','pharmacist','farmaceutico'].includes(user?.role);
+const emptyEntry = () => ({ physical:'', tasy:'', caf:'' });
+
+export default function ConferenciaMensal({ currentUser }) {
+  const [tab,setTab] = useState('map');
+  const [employees,setEmployees] = useState([]);
+  const [items,setItems] = useState([]);
+  const [periods,setPeriods] = useState([]);
+  const [loading,setLoading] = useState(true);
+  const [error,setError] = useState('');
+  const [notice,setNotice] = useState('');
+  const [employeeName,setEmployeeName] = useState('');
+  const [itemName,setItemName] = useState('');
+  const [itemCode,setItemCode] = useState('');
+  const [itemPresentation,setItemPresentation] = useState('');
+  const [itemMinimum,setItemMinimum] = useState('');
+  const [periodEntry,setPeriodEntry] = useState({});
+  const [signaturePassword,setSignaturePassword] = useState('');
+  const [saving,setSaving] = useState(false);
+  const manager = isManager(currentUser);
+  const today = todayISO();
+  const weekStart = sundayOf(today);
+  const weekEnd = addDays(weekStart,6);
+
+  const load = useCallback(async () => {
+    setLoading(true); setError('');
+    try {
+      const [e,i,p] = await Promise.all(Object.values(TABLES).map(table =>
+        supabase.from(table).select('id,data,updated_at')
+      ));
+      for (const result of [e,i,p]) if (result.error) throw result.error;
+      const unpack = result => (result.data || []).map(row => ({...(row.data || {}),id:row.id}));
+      setEmployees(unpack(e).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));
+      setItems(unpack(i).filter(x=>x.active !== false).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')));
+      setPeriods(unpack(p).sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+    } catch (err) {
+      setError('Não foi possível carregar a Conferência Mensal. Verifique se a migração SQL foi aplicada no Supabase. ' + (err.message || ''));
+    } finally { setLoading(false); }
+  },[]);
+  useEffect(()=>{load();},[load]);
+
+  const write = async (table, record) => {
+    const {error:err} = await supabase.from(table).upsert({id:record.id,data:record,updated_at:new Date().toISOString()},{onConflict:'id'});
+    if(err) throw err;
+  };
+  const currentPeriod = periods.find(p=>p.status !== 'submitted' && p.actualStart <= today && p.dueDate >= today)
+    || periods.find(p=>p.status !== 'submitted' && p.plannedStart <= today);
+  const activePeriod = currentPeriod || periods.filter(p=>p.status !== 'submitted').slice(-1)[0];
+  const myPeriod = activePeriod?.employeeId === currentUser?.id;
+  const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
+  const assignedEmployee = employees.find(e=>e.id===activePeriod?.employeeId);
+
+  const createPeriod = async () => {
+    if(!manager) return;
+    const unfinished = periods.find(p=>p.status !== 'submitted');
+    if(unfinished) { setNotice('A conferência anterior ainda não foi entregue. A próxima pessoa será liberada após a assinatura.'); return; }
+    const available = employees.filter(e=>e.active !== false && !(e.unavailable||[]).some(u=>u.start<=weekStart && u.end>=weekStart));
+    if(!available.length) { setError('Cadastre ao menos um funcionário ativo e disponível.'); return; }
+    const counts = new Map(employees.map(e=>[e.id,periods.filter(p=>p.employeeId===e.id).length]));
+    const last = new Map(employees.map(e=>[e.id,Math.max(-1,...periods.map((p,index)=>p.employeeId===e.id?index:-1))]));
+    const chosen = [...available].sort((a,b)=>(counts.get(a.id)-counts.get(b.id)) || (last.get(a.id)-last.get(b.id)) || a.name.localeCompare(b.name,'pt-BR'))[0];
+    const record = {id:weekStart,plannedStart:weekStart,actualStart:weekStart,dueDate:weekEnd,employeeId:chosen.id,employeeName:chosen.name,status:'assigned',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:new Date().toISOString()};
+    await write(TABLES.periods,record); await load(); setNotice('Escala semanal gerada para '+chosen.name+'.');
+  };
+
+  useEffect(()=>{
+    if(!loading && manager && !periods.length && employees.length) createPeriod().catch(err=>setError(err.message));
+  // Geração inicial única: não altera períodos já existentes.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[loading,employees.length,periods.length]);
+
+  const savePeriod = async patch => {
+    if(!activePeriod) return;
+    const next={...activePeriod,...patch,updatedAt:new Date().toISOString()};
+    setSaving(true);
+    try { await write(TABLES.periods,next); setPeriods(old=>old.map(p=>p.id===next.id?next:p)); }
+    catch(err){setError('Falha ao salvar a conferência: '+err.message);}
+    finally{setSaving(false);}
+  };
+  const updateEntry = (itemId,field,value) => {
+    const next={...periodEntry,[itemId]:{...(periodEntry[itemId]||activePeriod?.entries?.[itemId]||emptyEntry()),[field]:value}};
+    setPeriodEntry(next);
+    if(activePeriod) savePeriod({entries:{...(activePeriod.entries||{}),...next},status:activePeriod.status==='assigned'?'in_progress':activePeriod.status,startedAt:activePeriod.startedAt||new Date().toISOString()});
+  };
+  useEffect(()=>{setPeriodEntry(activePeriod?.entries||{});},[activePeriod?.id]);
+
+  const startConference = async () => {
+    if(!activePeriod || activePeriod.employeeId!==currentUser?.id) return;
+    await savePeriod({status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString()});
+    setNotice('Conferência iniciada. O progresso será salvo automaticamente.');
+  };
+  const submitConference = async () => {
+    if(!activePeriod || activePeriod.employeeId!==currentUser?.id) return;
+    if(!signaturePassword || signaturePassword!==currentUser?.password) {setError('Senha incorreta. Informe sua senha do WITAFARMA para assinar.');return;}
+    const missing=items.filter(item=>!['physical','tasy','caf'].every(k=>String((periodEntry[item.id]||activePeriod.entries?.[item.id]||{})[k]??'').trim()!==''));
+    if(missing.length){setError('Ainda existem itens sem as três quantidades. Revise: '+missing.slice(0,4).map(x=>x.name).join(', '));return;}
+    await savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'submitted',submittedAt:new Date().toISOString(),signature:{userId:currentUser.id,userName:currentUser.name,signedAt:new Date().toISOString()}});
+    setSignaturePassword(''); setNotice('Conferência enviada e assinada. A próxima escala poderá ser liberada.');
+    await load();
+  };
+
+  const addEmployee = async () => {
+    if(!manager || !employeeName.trim()) return;
+    const record={id:id(),name:employeeName.trim(),active:true,unavailable:[],createdAt:new Date().toISOString()};
+    try{await write(TABLES.employees,record);setEmployeeName('');await load();}
+    catch(err){setError(err.message);}
+  };
+  const toggleEmployee = async employee => {
+    if(!manager) return;
+    await write(TABLES.employees,{...employee,active:employee.active===false});
+    await load();
+  };
+  const addItem = async () => {
+    if(!manager || !itemName.trim() || !itemCode.trim()) return;
+    const record={id:id(),name:itemName.trim(),code:itemCode.trim(),presentation:itemPresentation.trim(),minimum:itemMinimum===''?null:Number(itemMinimum),active:true,createdAt:new Date().toISOString()};
+    try{await write(TABLES.items,record);setItemName('');setItemCode('');setItemPresentation('');setItemMinimum('');await load();}
+    catch(err){setError(err.message);}
+  };
+  const setUnavailable = async (employee,start,end,reason) => {
+    if(!manager || !start || !end || end<start) return;
+    await write(TABLES.employees,{...employee,unavailable:[...(employee.unavailable||[]),{id:id(),start,end,reason}]});
+    await load();
+  };
+  const openPrint = () => window.print();
+  const rows = useMemo(()=>items.map(item=>({item,entry:activePeriod?.entries?.[item.id]||periodEntry[item.id]||emptyEntry()})),[items,activePeriod?.entries,periodEntry]);
+  const divergences = rows.filter(({entry})=>entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy));
+  const shortages = rows.filter(({item,entry})=>entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum))));
+
+  return <div className="panel" style={{padding:20}}>
+    <div className="page-heading"><div><div className="eyebrow">WITAFARMA · FARMÁCIA CCO</div><h1>Conferência Mensal — Centro Cirúrgico</h1><p>Escala contínua, conferência de estoque e acompanhamento farmacêutico.</p></div><button className="btn secondary" onClick={openPrint}><Printer size={16}/> Imprimir mapa</button></div>
+    {error&&<div className="critical-notice-banner" role="alert">{error}</div>}{notice&&<div className="incoming-message-banner">{notice}</div>}
+    <div className="action-group" style={{flexWrap:'wrap',marginBottom:16}}>
+      {[['map','Mapa mensal',ClipboardList],['employees','Funcionários',Users],['items','Materiais e medicamentos',Activity],['history','Histórico',History]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
+      <button className="btn secondary" onClick={load}>Atualizar</button>
+    </div>
+    {loading?<p>Carregando dados...</p>:<>
+      {tab==='map'&&<div className="table-wrap">
+        <div style={{display:'flex',justifyContent:'space-between',gap:12,flexWrap:'wrap',marginBottom:12}}><div><h2>Mapa de conferência</h2><p className="muted">Período semanal: {activePeriod?br(activePeriod.actualStart)+' a '+br(activePeriod.dueDate):br(weekStart)+' a '+br(weekEnd)}</p><p className="muted">Responsável: <b>{assignedEmployee?.name||'Escala ainda não gerada'}</b> · Situação: <b>{activePeriod?.status==='submitted'?'Entregue':activePeriod?.status==='in_progress'?'Em andamento':'Aguardando início'}</b></p></div>{manager&&<button className="btn primary" onClick={()=>createPeriod().catch(err=>setError(err.message))}><Plus size={15}/> Gerar próxima semana</button>}</div>
+        <table><thead><tr><th>Material / medicamento</th><th>Código Tasy</th><th>Apresentação</th><th>Físico</th><th>Sistema</th><th>CAF</th></tr></thead><tbody>
+          {rows.map(({item,entry})=><tr key={item.id}><td><b>{item.name}</b>{item.minimum!==null&&item.minimum!==undefined&&<small style={{display:'block'}}>Mínimo: {item.minimum}</small>}</td><td>{item.code}</td><td>{item.presentation||'—'}</td>{['physical','tasy','caf'].map(field=><td key={field}>{activePeriod?.employeeId===currentUser?.id&&activePeriod.status!=='submitted'?<input type="number" min="0" step="any" value={entry[field]??''} onChange={e=>updateEntry(item.id,field,e.target.value)} style={{width:82}}/>:entry[field]||'—'}</td>)}</tr>)}
+        </tbody></table>
+        {!activePeriod&&<p>Nenhuma escala ativa. Cadastre funcionários para gerar o primeiro período.</p>}
+        {activePeriod?.employeeId===currentUser?.id&&activePeriod.status!=='submitted'&&<div style={{marginTop:18,padding:16,background:'#f8fafc',borderRadius:10}}>
+          <p><b>{activePeriod.status==='assigned'?'Sua semana chegou.':'Continue sua conferência de onde parou.'}</b> Os campos são salvos automaticamente. Você pode sair e retornar em outro plantão.</p>
+          <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="password" placeholder="Senha do WITAFARMA para assinar" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
+        </div>}
+        {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
+      </div>}
+      {tab==='employees'&&<div><h2>Funcionários da Farmácia do Centro Cirúrgico</h2>{manager?<><div className="action-group"><input placeholder="Nome do funcionário" value={employeeName} onChange={e=>setEmployeeName(e.target.value)}/><button className="btn primary" onClick={addEmployee}><Plus size={15}/> Adicionar funcionário</button></div><div className="table-wrap"><table><thead><tr><th>Funcionário</th><th>Situação</th><th>Indisponibilidade</th><th>Ação</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td>{e.name}</td><td>{e.active===false?'Inativo':'Ativo'}</td><td>{(e.unavailable||[]).map(u=>u.reason+': '+br(u.start)+' a '+br(u.end)).join(' · ')||'—'}</td><td><button className="btn secondary" onClick={()=>toggleEmployee(e)}>{e.active===false?'Reativar':'Inativar'}</button></td></tr>)}</tbody></table></div><EmployeeAbsence employees={employees} onSave={setUnavailable}/></>:<p>Área administrativa disponível para farmacêuticos.</p>}</div>}
+      {tab==='items'&&<div><h2>Materiais e medicamentos de extrema importância</h2>{manager?<><div className="form-grid"><input placeholder="Nome do item" value={itemName} onChange={e=>setItemName(e.target.value)}/><input placeholder="Código Tasy" value={itemCode} onChange={e=>setItemCode(e.target.value)}/><input placeholder="Apresentação / tamanho" value={itemPresentation} onChange={e=>setItemPresentation(e.target.value)}/><input type="number" placeholder="Quantidade mínima (opcional)" value={itemMinimum} onChange={e=>setItemMinimum(e.target.value)}/></div><button className="btn primary" style={{marginTop:10}} onClick={addItem}><Plus size={15}/> Cadastrar item</button><div className="table-wrap"><table><thead><tr><th>Item</th><th>Código</th><th>Apresentação</th><th>Mínimo</th></tr></thead><tbody>{items.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.code}</td><td>{i.presentation}</td><td>{i.minimum??'Não definido'}</td></tr>)}</tbody></table></div></>:<p>Cadastro disponível para farmacêuticos.</p>}</div>}
+      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status}</td></tr>)}</tbody></table></div></div>}
+    </>}
+    <style>{`
+      @media print { body * { visibility:hidden!important } .panel, .panel * {visibility:visible!important} .panel {position:absolute!important;inset:0!important;width:100%!important;border:0!important;box-shadow:none!important} .page-heading button,.action-group,.critical-notice-banner,.incoming-message-banner {display:none!important} table{font-size:9px!important} input{border:0!important;width:48px!important} }
+    `}</style>
+  </div>;
+}
+
+function EmployeeAbsence({employees,onSave}) {
+  const [employeeId,setEmployeeId]=useState('');
+  const [start,setStart]=useState('');
+  const [end,setEnd]=useState('');
+  const [reason,setReason]=useState('Férias');
+  const selected=employees.find(e=>e.id===employeeId);
+  return <div className="panel" style={{marginTop:16,padding:14}}><h3>Registrar indisponibilidade</h3><div className="form-grid"><select value={employeeId} onChange={e=>setEmployeeId(e.target.value)}><option value="">Selecione o funcionário</option>{employees.map(e=><option key={e.id} value={e.id}>{e.name}</option>)}</select><select value={reason} onChange={e=>setReason(e.target.value)}><option>Férias</option><option>Atestado</option><option>Afastamento</option><option>Outro</option></select><label>Início<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label><label>Retorno<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label></div><button className="btn secondary" disabled={!selected||!start||!end} onClick={()=>onSave(selected,start,end,reason)}>Salvar período</button></div>;
+}
