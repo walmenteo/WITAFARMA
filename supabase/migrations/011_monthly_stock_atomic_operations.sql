@@ -43,8 +43,8 @@ begin
   v_data := v_data || jsonb_build_object(
     'entries', v_entries,
     'status', 'in_progress',
-    'startedAt', coalesce(v_data->'startedAt', to_jsonb(v_now)),
-    'actualStart', coalesce(v_data->'actualStart', to_jsonb(v_today::text)),
+    'startedAt', case when nullif(v_data->>'startedAt','') is null then to_jsonb(v_now) else v_data->'startedAt' end,
+    'actualStart', case when nullif(v_data->>'actualStart','') is null then to_jsonb(v_today::text) else v_data->'actualStart' end,
     'updatedAt', to_jsonb(v_now)
   );
 
@@ -113,8 +113,8 @@ begin
     'status','submitted',
     'submittedAt',v_now,
     'updatedAt',v_now,
-    'startedAt',coalesce(v_data->'startedAt',to_jsonb(v_now)),
-    'actualStart',coalesce(v_data->'actualStart',to_jsonb(v_today::text)),
+    'startedAt',case when nullif(v_data->>'startedAt','') is null then to_jsonb(v_now) else v_data->'startedAt' end,
+    'actualStart',case when nullif(v_data->>'actualStart','') is null then to_jsonb(v_today::text) else v_data->'actualStart' end,
     'signature',jsonb_build_object(
       'userId',p_user_id,
       'userName',p_user_name,
@@ -146,7 +146,6 @@ declare
   v_data jsonb;
   v_employee record;
   v_current_name text;
-  v_current_index text;
   v_now timestamptz := now();
   v_due date;
   v_start date;
