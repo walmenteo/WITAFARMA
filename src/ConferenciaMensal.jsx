@@ -28,7 +28,7 @@ const id = () => crypto.randomUUID?.() || String(Date.now()) + Math.random();
 const isManager = user => ['admin','pharmacist','farmaceutico'].includes(user?.role);
 const emptyEntry = () => ({ physical:'', tasy:'', caf:'' });
 
-export default function ConferenciaMensal({ currentUser, users = [] }) {
+export default function ConferenciaMensal({ currentUser, users = [], onConferenceSubmitted }) {
   const [tab,setTab] = useState('map');
   const [employees,setEmployees] = useState([]);
   const [items,setItems] = useState([]);
@@ -119,7 +119,7 @@ export default function ConferenciaMensal({ currentUser, users = [] }) {
     setPeriodEntry(next);
   };
   useEffect(()=>{
-    if(!activePeriod || activePeriod.employeeId!==currentUser?.id || activePeriod.status==='submitted') return;
+    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id || activePeriod.status==='submitted') return;
     if(!Object.keys(periodEntry).length) return;
     const timer=setTimeout(()=>savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString()}),500);
     return ()=>clearTimeout(timer);
@@ -129,17 +129,20 @@ export default function ConferenciaMensal({ currentUser, users = [] }) {
   useEffect(()=>{setPeriodEntry(activePeriod?.entries||{});},[activePeriod?.id]);
 
   const startConference = async () => {
-    if(!activePeriod || activePeriod.employeeId!==currentUser?.id) return;
+    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id) return;
     await savePeriod({status:'in_progress',startedAt:activePeriod.startedAt||new Date().toISOString()});
     setNotice('Conferência iniciada. O progresso será salvo automaticamente.');
   };
   const submitConference = async () => {
     if(!activePeriod || activePeriod.employeeId!==currentUser?.id) return;
-    if(!signaturePassword || signaturePassword!==currentUser?.password) {setError('Senha incorreta. Informe sua senha do WITAFARMA para assinar.');return;}
+    if(!signaturePassword || signaturePassword.trim().toUpperCase()!=='ASSINAR') {setError('Digite ASSINAR para confirmar a entrega com sua sessão pessoal do WITAFARMA.');return;}
     const missing=items.filter(item=>!['physical','tasy','caf'].every(k=>String((periodEntry[item.id]||activePeriod.entries?.[item.id]||{})[k]??'').trim()!==''));
     if(missing.length){setError('Ainda existem itens sem as três quantidades. Revise: '+missing.slice(0,4).map(x=>x.name).join(', '));return;}
     await savePeriod({entries:{...(activePeriod.entries||{}),...periodEntry},status:'submitted',submittedAt:new Date().toISOString(),signature:{userId:currentUser.id,userName:currentUser.name,signedAt:new Date().toISOString()}});
     setSignaturePassword(''); setNotice('Conferência enviada e assinada. A próxima escala poderá ser liberada.');
+    const submittedRows=items.map(item=>({item,entry:{...(activePeriod.entries?.[item.id]||{}),...(periodEntry[item.id]||{})}}));
+    const alertRows=submittedRows.filter(({item,entry}) => (entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy)) || (entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum)))));
+    if(alertRows.length) await onConferenceSubmitted?.({period:activePeriod,employee:assignedEmployee,alerts:alertRows.map(({item,entry})=>({name:item.name,code:item.code,presentation:item.presentation,physical:entry.physical,tasy:entry.tasy,caf:entry.caf,divergence:entry.physical!==''&&entry.tasy!==''&&Number(entry.physical)!==Number(entry.tasy),shortage:entry.physical!==''&&(Number(entry.physical)===0||(item.minimum!==null&&item.minimum!==undefined&&Number(entry.physical)<=Number(item.minimum)))}))});
     await load();
   };
 
