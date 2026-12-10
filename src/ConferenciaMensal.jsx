@@ -45,6 +45,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [periodEntry,setPeriodEntry] = useState({});
   const [signaturePassword,setSignaturePassword] = useState('');
   const [saving,setSaving] = useState(false);
+  const [skipReason,setSkipReason] = useState('');
   const generationLock = useRef(false);
   const manager = isManager(currentUser);
   const today = todayISO();
@@ -99,9 +100,9 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const {error:err} = await supabase.from(table).upsert({id:record.id,data:record,updated_at:new Date().toISOString()},{onConflict:'id'});
     if(err) throw err;
   };
-  const currentPeriod = periods.find(p=>p.status !== 'submitted' && p.actualStart <= today && p.dueDate >= today)
-    || periods.find(p=>p.status !== 'submitted' && p.plannedStart <= today);
-  const activePeriod = currentPeriod || periods.filter(p=>p.status !== 'submitted').slice(-1)[0];
+  const currentPeriod = periods.find(p=>!['submitted','skipped'].includes(p.status) && p.plannedStart <= today && p.dueDate >= today)
+    || periods.filter(p=>!['submitted','skipped','scheduled'].includes(p.status) && p.plannedStart <= today).slice(-1)[0];
+  const activePeriod = currentPeriod;
   const assignedEmployee = employees.find(e=>e.id===activePeriod?.employeeId);
   const myPeriod = assignedEmployee?.userId === currentUser?.id;
   const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
@@ -135,7 +136,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     setNotice('Conferência iniciada. O progresso será salvo automaticamente.');
   };
   const submitConference = async () => {
-    if(!activePeriod || activePeriod.employeeId!==currentUser?.id) return;
+    if(!activePeriod || assignedEmployee?.userId!==currentUser?.id) return;
     if(!signaturePassword || signaturePassword.trim().toUpperCase()!=='ASSINAR') {setError('Digite ASSINAR para confirmar a entrega com sua sessão pessoal do WITAFARMA.');return;}
     const missing=items.filter(item=>!['physical','tasy','caf'].every(k=>String((periodEntry[item.id]||activePeriod.entries?.[item.id]||{})[k]??'').trim()!==''));
     if(missing.length){setError('Ainda existem itens sem as três quantidades. Revise: '+missing.slice(0,4).map(x=>x.name).join(', '));return;}
@@ -145,6 +146,45 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const alertRows=submittedRows.filter(({item,entry}) => (entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy)) || (entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum)))));
     if(alertRows.length) await onConferenceSubmitted?.({period:activePeriod,employee:assignedEmployee,alerts:alertRows.map(({item,entry})=>({name:item.name,code:item.code,presentation:item.presentation,physical:entry.physical,tasy:entry.tasy,caf:entry.caf,divergence:entry.physical!==''&&entry.tasy!==''&&Number(entry.physical)!==Number(entry.tasy),shortage:entry.physical!==''&&(Number(entry.physical)===0||(item.minimum!==null&&item.minimum!==undefined&&Number(entry.physical)<=Number(item.minimum)))}))});
     await load();
+  };
+
+  const skipToNextEmployee = async () => {
+    if(!manager || !activePeriod || !['assigned','in_progress'].includes(activePeriod.status)) return;
+    const reason=skipReason.trim();
+    if(!reason){setError('Informe o motivo para passar a conferência ao próximo responsável.');return;}
+    const nextStart=addDays(activePeriod.plannedStart,7);
+    if(periods.some(p=>p.plannedStart===nextStart)){
+      setError('Já existe uma escala para a semana seguinte. Atualize o mapa antes de fazer a troca.');
+      return;
+    }
+    const ordered=employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
+    const currentIndex=ordered.findIndex(e=>e.id===activePeriod.employeeId);
+    const nextDue=addDays(nextStart,6);
+    const available=ordered.filter((e,index)=>{
+      if(e.active===false || e.id===activePeriod.employeeId) return false;
+      const unavailable=(e.unavailable||[]).some(u=>u.start<=nextDue && u.end>=nextStart);
+      return !unavailable && (currentIndex<0 || index>currentIndex);
+    });
+    const wrapped=ordered.filter((e,index)=>{
+      if(e.active===false || e.id===activePeriod.employeeId) return false;
+      const unavailable=(e.unavailable||[]).some(u=>u.start<=nextDue && u.end>=nextStart);
+      return !unavailable && (currentIndex>=0 && index<=currentIndex);
+    });
+    const nextEmployee=[...available,...wrapped][0];
+    if(!nextEmployee){setError('Não há outro auxiliar ativo e disponível para assumir a próxima semana.');return;}
+    setSaving(true);setError('');
+    try{
+      const now=new Date().toISOString();
+      const skipped={...activePeriod,status:'skipped',skippedAt:now,skippedBy:currentUser.id,skippedByName:currentUser.name,skipReason:reason,updatedAt:now};
+      const nextPeriod={id:nextStart,plannedStart:nextStart,actualStart:null,dueDate:nextDue,employeeId:nextEmployee.id,employeeName:nextEmployee.name,status:nextStart<=today?'assigned':'scheduled',startedAt:null,submittedAt:null,signature:null,entries:{},createdAt:now,createdBySkip:true,previousPeriodId:activePeriod.id};
+      await write(TABLES.periods,skipped);
+      await write(TABLES.periods,nextPeriod);
+      setPeriods(old=>[...old.filter(p=>p.id!==skipped.id),skipped,nextPeriod].sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart)));
+      setPeriodEntry({});
+      setSkipReason('');
+      setNotice('Responsável alterado. O trabalho parcial foi preservado no histórico e '+nextEmployee.name+' foi escalado para '+br(nextStart)+'.');
+    }catch(err){setError('Não foi possível passar ao próximo responsável: '+err.message);}
+    finally{setSaving(false);}
   };
 
   const addEmployee = async () => {
@@ -196,6 +236,14 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           <p><b>{activePeriod.status==='assigned'?'Sua semana chegou.':'Continue sua conferência de onde parou.'}</b> Os campos são salvos automaticamente. Você pode sair e retornar em outro plantão.</p>
           <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="text" placeholder="Digite ASSINAR para confirmar a entrega" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
         </div>}
+        {manager&&activePeriod&&['assigned','in_progress'].includes(activePeriod.status)&&<section className="table-wrap" style={{marginTop:16,padding:16}}>
+          <h3>Passar para o próximo responsável</h3>
+          <p className="muted">Use quando o auxiliar não puder concluir a semana (por exemplo, atestado). Os lançamentos já feitos ficam preservados e a próxima semana mantém as datas originais.</p>
+          <textarea value={skipReason} onChange={e=>setSkipReason(e.target.value)} placeholder="Motivo da troca (ex.: atestado a partir de sexta-feira)" rows={2} style={{width:'100%',maxWidth:560}} />
+          <div className="action-group" style={{marginTop:8}}>
+            <button className="btn secondary" disabled={saving||!skipReason.trim()} onClick={skipToNextEmployee}>Pular para o próximo responsável</button>
+          </div>
+        </section>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
       </div>}
       {tab==='cadastros'&&<div className="conference-settings-grid">
@@ -239,7 +287,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
           </section>
         </>:<p>Área administrativa disponível para farmacêuticos.</p>}
       </div>}
-      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status}</td></tr>)}</tbody></table></div></div>}
+      {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th><th>Troca / motivo</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status==='skipped'?'Não concluída / pulada':p.status}</td><td>{p.status==='skipped'?(p.skippedByName+' · '+p.skipReason):'—'}</td></tr>)}</tbody></table></div></div>}
     </>}
     <style>{`
       @media print { body * { visibility:hidden!important } .panel, .panel * {visibility:visible!important} .panel {position:absolute!important;inset:0!important;width:100%!important;border:0!important;box-shadow:none!important} .page-heading button,.action-group,.critical-notice-banner,.incoming-message-banner {display:none!important} table{font-size:9px!important} input{border:0!important;width:48px!important} }
