@@ -125,12 +125,24 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
   // A geração da escala é automática na sincronização: não existe botão mensal de início.
 
+  const verifyCurrentAssignment = async () => {
+    if(!activePeriod) throw new Error('Não há conferência ativa para validar.');
+    const {data:latestRow,error:checkError}=await supabase.from(TABLES.periods).select('data').eq('id',activePeriod.id).maybeSingle();
+    if(checkError) throw checkError;
+    const latest=latestRow?.data;
+    if(!latest || latest.employeeId!==activePeriod.employeeId || ['submitted','skipped'].includes(latest.status)){
+      throw new Error('Esta conferência foi alterada ou reatribuída pelo farmacêutico. Atualize a tela antes de continuar.');
+    }
+    return latest;
+  };
+
   const savePeriod = async patch => {
     if(!activePeriod) return false;
     const next={...activePeriod,...patch,updatedAt:new Date().toISOString()};
     setSaving(true);
     setError('');
     try {
+      await verifyCurrentAssignment();
       await write(TABLES.periods,next);
       setPeriods(old=>old.map(p=>p.id===next.id?next:p));
       return true;
@@ -183,6 +195,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       method:'button_confirmation'
     }};
     try {
+      await verifyCurrentAssignment();
       await write(TABLES.periods,completed);
     } catch(err) {
       setError('Não foi possível concluir a conferência. Os dados não foram confirmados: '+(err.message||'erro desconhecido'));
