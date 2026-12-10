@@ -1741,7 +1741,7 @@ export default function App() {
               }}
             />
           )}
-          {page === 'conferencia-mensal' && <ConferenciaMensal currentUser={current} />}
+          {page === 'conferencia-mensal' && <ConferenciaMensal currentUser={current} users={users} />}
           {String(page).startsWith('validity') && (
             <ValidityManagement
               currentUser={current}
