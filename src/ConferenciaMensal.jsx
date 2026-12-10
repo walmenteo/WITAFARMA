@@ -26,6 +26,7 @@ const sundayOf = value => {
 const br = value => isoDate(value)?.toLocaleDateString('pt-BR') || '—';
 const id = () => crypto.randomUUID?.() || String(Date.now()) + Math.random();
 const isManager = user => ['admin','pharmacist','farmaceutico'].includes(user?.role);
+const isAuxiliary = user => ['assistant','auxiliary','auxiliar'].includes(String(user?.role || '').toLowerCase());
 const emptyEntry = () => ({ physical:'', tasy:'', caf:'' });
 
 export default function ConferenciaMensal({ currentUser, users = [], onConferenceSubmitted }) {
@@ -58,8 +59,8 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       ));
       for (const result of [e,i,p]) if (result.error) throw result.error;
       const unpack = result => (result.data || []).map(row => ({...(row.data || {}),id:row.id}));
-      const employeeRows=unpack(e).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
-      const itemRows=unpack(i).filter(x=>x.active !== false).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR'));
+      const employeeRows=unpack(e).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
+      const itemRows=unpack(i).filter(x=>x.active !== false).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'}));
       const periodRows=unpack(p).sort((a,b)=>a.plannedStart.localeCompare(b.plannedStart));
       setEmployees(employeeRows); setItems(itemRows); setPeriods(periodRows);
       // Gera automaticamente o primeiro período ou o próximo após a entrega, sem botão de start mensal.
@@ -147,8 +148,9 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   };
 
   const addEmployee = async () => {
-    const linkedUser=users.find(u=>u.id===employeeUserId);
+    const linkedUser=users.find(u=>u.id===employeeUserId && isAuxiliary(u));
     if(!manager || !linkedUser) return;
+    if(employees.some(e=>e.userId===linkedUser.id)){setError('Esse auxiliar já está cadastrado. Para voltar a incluí-lo na escala, reative o cadastro existente.');return;}
     const record={id:id(),userId:linkedUser.id,name:linkedUser.name,active:true,unavailable:[],createdAt:new Date().toISOString()};
     try{await write(TABLES.employees,record);setEmployeeUserId('');await load();}
     catch(err){setError(err.message);}
@@ -180,7 +182,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     {myPeriod&&activePeriod.status==='assigned'&&<div className="critical-notice-banner"><b>Esta semana é sua, {currentUser.name}!</b><p>Você foi escalado para conferir os materiais e medicamentos de extrema importância da Farmácia do Centro Cirúrgico. Acesse o mapa e comece quando puder.</p></div>}
     {myPeriod&&activePeriod.status==='in_progress'&&(()=>{const left=Math.round((isoDate(activePeriod.dueDate)-isoDate(today))/86400000);return left<=1?<div className="incoming-message-banner"><b>Conferência pendente:</b> {left===1?'falta um dia para o encerramento previsto.':'o prazo previsto terminou e sua conferência ainda não foi enviada.'} Retorne ao mapa e finalize sua checagem.</div>:null})()}
     <div className="action-group" style={{flexWrap:'wrap',marginBottom:16}}>
-      {[['map','Mapa mensal',ClipboardList],['employees','Funcionários',Users],['items','Materiais e medicamentos',Activity],['history','Histórico',History]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
+      {[['map','Mapa mensal',ClipboardList],['cadastros','Cadastros',Users],['history','Histórico',History]].map(([key,label,Icon])=><button key={key} className={'btn '+(tab===key?'primary':'secondary')} onClick={()=>setTab(key)}><Icon size={15}/>{label}</button>)}
       <button className="btn secondary" onClick={load}>Atualizar</button>
     </div>
     {loading?<p>Carregando dados...</p>:<>
@@ -196,8 +198,47 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         </div>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
       </div>}
-      {tab==='employees'&&<div><h2>Funcionários da Farmácia do Centro Cirúrgico</h2>{manager?<><div className="action-group"><select value={employeeUserId} onChange={e=>setEmployeeUserId(e.target.value)}><option value="">Vincular a usuário do WITAFARMA</option>{users.filter(u=>u.active!==false && u.role!=='admin').map(u=><option key={u.id} value={u.id}>{u.name} · {u.username}</option>)}</select><button className="btn primary" disabled={!employeeUserId} onClick={addEmployee}><Plus size={15}/> Adicionar funcionário</button></div><div className="table-wrap"><table><thead><tr><th>Funcionário</th><th>Situação</th><th>Indisponibilidade</th><th>Ação</th></tr></thead><tbody>{employees.map(e=><tr key={e.id}><td>{e.name}<small style={{display:'block'}}>Conta: {users.find(u=>u.id===e.userId)?.username||'Conta não localizada'}</small></td><td>{e.active===false?'Inativo':'Ativo'}</td><td>{(e.unavailable||[]).map(u=>u.reason+': '+br(u.start)+' a '+br(u.end)).join(' · ')||'—'}</td><td><button className="btn secondary" onClick={()=>toggleEmployee(e)}>{e.active===false?'Reativar':'Inativar'}</button></td></tr>)}</tbody></table></div><EmployeeAbsence employees={employees} onSave={setUnavailable}/></>:<p>Área administrativa disponível para farmacêuticos.</p>}</div>}
-      {tab==='items'&&<div><h2>Materiais e medicamentos de extrema importância</h2>{manager?<><div className="form-grid"><input placeholder="Nome do item" value={itemName} onChange={e=>setItemName(e.target.value)}/><input placeholder="Código Tasy" value={itemCode} onChange={e=>setItemCode(e.target.value)}/><input placeholder="Apresentação / tamanho" value={itemPresentation} onChange={e=>setItemPresentation(e.target.value)}/><input type="number" placeholder="Quantidade mínima (opcional)" value={itemMinimum} onChange={e=>setItemMinimum(e.target.value)}/></div><button className="btn primary" style={{marginTop:10}} onClick={addItem}><Plus size={15}/> Cadastrar item</button><div className="table-wrap"><table><thead><tr><th>Item</th><th>Código</th><th>Apresentação</th><th>Mínimo</th></tr></thead><tbody>{items.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.code}</td><td>{i.presentation}</td><td>{i.minimum??'Não definido'}</td></tr>)}</tbody></table></div></>:<p>Cadastro disponível para farmacêuticos.</p>}</div>}
+      {tab==='cadastros'&&<div className="conference-settings-grid">
+        {manager?<>
+          <section className="table-wrap" style={{padding:16,marginBottom:18}}>
+            <h2>Funcionários auxiliares</h2>
+            <p className="muted">Cadastre somente usuários com perfil Auxiliar. Os nomes ficam em ordem alfabética e cada conta pode ser vinculada uma única vez.</p>
+            <div className="action-group" style={{alignItems:'center'}}>
+              <select value={employeeUserId} onChange={e=>setEmployeeUserId(e.target.value)} style={{minWidth:260}}>
+                <option value="">Selecione um auxiliar para cadastrar</option>
+                {users.filter(u=>u.active!==false && isAuxiliary(u) && !employees.some(e=>e.userId===u.id)).sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'})).map(u=><option key={u.id} value={u.id}>{u.name}</option>)}
+              </select>
+              <button className="btn primary" disabled={!employeeUserId} onClick={addEmployee}><Plus size={15}/> Adicionar auxiliar</button>
+            </div>
+            <div className="table-wrap">
+              <table><thead><tr><th>Funcionário</th><th>Situação</th><th>Indisponibilidade</th><th>Ação</th></tr></thead>
+                <tbody>{employees.slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR',{sensitivity:'base'})).map(e=><tr key={e.id}>
+                  <td><b>{e.name}</b></td><td>{e.active===false?'Inativo':'Ativo'}</td>
+                  <td>{(e.unavailable||[]).map(u=>u.reason+': '+br(u.start)+' a '+br(u.end)).join(' · ')||'—'}</td>
+                  <td><button className="btn secondary" onClick={()=>toggleEmployee(e)}>{e.active===false?'Reativar':'Inativar'}</button></td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+            <EmployeeAbsence employees={employees} onSave={setUnavailable}/>
+          </section>
+          <section className="table-wrap" style={{padding:16}}>
+            <h2>Materiais e medicamentos</h2>
+            <p className="muted">Cadastre e mantenha os itens que entram na conferência mensal.</p>
+            <div className="form-grid">
+              <input placeholder="Nome do item" value={itemName} onChange={e=>setItemName(e.target.value)}/>
+              <input placeholder="Código Tasy" value={itemCode} onChange={e=>setItemCode(e.target.value)}/>
+              <input placeholder="Apresentação / tamanho" value={itemPresentation} onChange={e=>setItemPresentation(e.target.value)}/>
+              <input type="number" placeholder="Quantidade mínima (opcional)" value={itemMinimum} onChange={e=>setItemMinimum(e.target.value)}/>
+            </div>
+            <button className="btn primary" style={{marginTop:10}} onClick={addItem}><Plus size={15}/> Cadastrar item</button>
+            <div className="table-wrap">
+              <table><thead><tr><th>Item</th><th>Código Tasy</th><th>Apresentação</th><th>Mínimo</th></tr></thead>
+                <tbody>{items.map(i=><tr key={i.id}><td>{i.name}</td><td>{i.code}</td><td>{i.presentation||'—'}</td><td>{i.minimum??'Não definido'}</td></tr>)}</tbody>
+              </table>
+            </div>
+          </section>
+        </>:<p>Área administrativa disponível para farmacêuticos.</p>}
+      </div>}
       {tab==='history'&&<div><h2>Histórico das conferências</h2><div className="table-wrap"><table><thead><tr><th>Semana prevista</th><th>Responsável</th><th>Início efetivo</th><th>Entrega</th><th>Assinatura</th><th>Situação</th></tr></thead><tbody>{periods.map(p=><tr key={p.id}><td>{br(p.plannedStart)} a {br(p.dueDate)}</td><td>{p.employeeName}</td><td>{br(p.actualStart)}</td><td>{p.submittedAt?new Date(p.submittedAt).toLocaleString('pt-BR'):'—'}</td><td>{p.signature?.userName||'—'}</td><td>{p.status}</td></tr>)}</tbody></table></div></div>}
     </>}
     <style>{`
