@@ -103,19 +103,6 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     const {error:err} = await supabase.from(table).upsert({id:record.id,data:record,updated_at:new Date().toISOString()},{onConflict:'id'});
     if(err) throw err;
   };
-  const writeAudit = async event => {
-    const {error:err}=await supabase.from('pp_monthly_stock_audit').insert({
-      id:id(),
-      period_id:event.periodId,
-      event_type:event.type,
-      actor_user_id:currentUser?.id||null,
-      actor_name:currentUser?.name||'Usuário',
-      reason:event.reason||null,
-      details:event.details||{},
-      created_at:new Date().toISOString()
-    });
-    if(err) throw err;
-  };
   const currentPeriod = periods.find(p=>!['submitted','skipped'].includes(p.status) && p.plannedStart <= today && p.dueDate >= today)
     || periods.filter(p=>!['submitted','skipped','scheduled'].includes(p.status) && p.plannedStart <= today).slice(-1)[0];
   const activePeriod = currentPeriod;
@@ -124,17 +111,6 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const myPeriod = assignedEmployee?.userId === currentUser?.id;
   const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
   // A geração da escala é automática na sincronização: não existe botão mensal de início.
-
-  const verifyCurrentAssignment = async () => {
-    if(!activePeriod) throw new Error('Não há conferência ativa para validar.');
-    const {data:latestRow,error:checkError}=await supabase.from(TABLES.periods).select('data').eq('id',activePeriod.id).maybeSingle();
-    if(checkError) throw checkError;
-    const latest=latestRow?.data;
-    if(!latest || latest.employeeId!==activePeriod.employeeId || ['submitted','skipped'].includes(latest.status)){
-      throw new Error('Esta conferência foi alterada ou reatribuída pelo farmacêutico. Atualize a tela antes de continuar.');
-    }
-    return latest;
-  };
 
   const savePeriod = async patch => {
     if(!activePeriod) return false;
