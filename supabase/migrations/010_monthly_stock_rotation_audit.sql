@@ -39,6 +39,20 @@ drop policy if exists pp_monthly_stock_audit_legacy on public.pp_monthly_stock_a
 create policy pp_monthly_stock_audit_legacy on public.pp_monthly_stock_audit
   for all to anon, authenticated using (true) with check (true);
 
+-- Migra o cursor para o último responsável já escalado antes desta migration.
+update public.pp_monthly_stock_rotation r
+set last_employee_id = p.data->>'employeeId',
+    last_employee_name = p.data->>'employeeName',
+    updated_at = now()
+from (
+  select data
+  from public.pp_monthly_stock_periods
+  order by (data->>'plannedStart') desc
+  limit 1
+) p
+where r.id = 'global'
+  and r.last_employee_id is null;
+
 create or replace function public.pp_monthly_stock_plan_period(p_period_start date)
 returns jsonb
 language plpgsql
