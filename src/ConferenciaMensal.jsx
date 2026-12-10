@@ -192,7 +192,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
         {!activePeriod&&<p>Nenhuma escala ativa. Cadastre funcionários para gerar o primeiro período.</p>}
         {myPeriod&&activePeriod.status!=='submitted'&&<div style={{marginTop:18,padding:16,background:'#f8fafc',borderRadius:10}}>
           <p><b>{activePeriod.status==='assigned'?'Sua semana chegou.':'Continue sua conferência de onde parou.'}</b> Os campos são salvos automaticamente. Você pode sair e retornar em outro plantão.</p>
-          <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="password" placeholder="Digite ASSINAR para confirmar a entrega" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
+          <div className="action-group"><button className="btn secondary" onClick={startConference}><Save size={15}/> Iniciar / salvar</button><input type="text" placeholder="Digite ASSINAR para confirmar a entrega" value={signaturePassword} onChange={e=>setSignaturePassword(e.target.value)} style={{maxWidth:240}}/><button className="btn primary" onClick={submitConference}><CheckCircle2 size={15}/> Finalizar e assinar</button></div>
         </div>}
         {manager&&<div className="action-group" style={{marginTop:14}}><span className="muted">Divergências físico × sistema: <b>{divergences.length}</b> · Estoque zerado/baixo: <b>{shortages.length}</b></span></div>}
       </div>}
