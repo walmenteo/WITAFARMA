@@ -121,7 +121,6 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const assignedEmployee = employees.find(e=>e.id===activePeriod?.employeeId);
   const myEmployee = employees.find(e=>e.userId===currentUser?.id);
   const myPeriod = assignedEmployee?.userId === currentUser?.id;
-  const visibleMapRows = manager ? monthlyMapRows : monthlyMapRows.filter(({period})=>period?.employeeId===myEmployee?.id);
   const activeEmployees = employees.filter(e=>e.active !== false && !((e.unavailable || []).some(u=>u.start <= (activePeriod?.plannedStart || weekStart) && u.end >= (activePeriod?.plannedStart || weekStart))));
   // A geração da escala é automática na sincronização: não existe botão mensal de início.
 
@@ -138,11 +137,11 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
 
   const savePeriod = async patch => {
     if(!activePeriod) return false;
-    const next={...activePeriod,...patch,updatedAt:new Date().toISOString()};
     setSaving(true);
     setError('');
     try {
-      await verifyCurrentAssignment();
+      const latest=await verifyCurrentAssignment();
+      const next={...latest,...patch,id:activePeriod.id,updatedAt:new Date().toISOString()};
       await write(TABLES.periods,next);
       setPeriods(old=>old.map(p=>p.id===next.id?next:p));
       return true;
@@ -374,6 +373,8 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     }
     return result;
   }, [periods, selectedMonth]);
+
+  const visibleMapRows = manager ? monthlyMapRows : monthlyMapRows.filter(({period})=>period?.employeeId===myEmployee?.id);
 
   const divergences = rows.filter(({entry})=>entry.physical!=='' && entry.tasy!=='' && Number(entry.physical)!==Number(entry.tasy));
   const shortages = rows.filter(({item,entry})=>entry.physical!=='' && (Number(entry.physical)===0 || (item.minimum!==null && item.minimum!==undefined && Number(entry.physical)<=Number(item.minimum))));
