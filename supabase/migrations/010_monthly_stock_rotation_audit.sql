@@ -56,7 +56,7 @@ where r.id = 'global'
 create or replace function public.pp_monthly_stock_plan_period(p_period_start date)
 returns jsonb
 language plpgsql
-security definer
+security invoker
 set search_path = public
 as $$
 declare
