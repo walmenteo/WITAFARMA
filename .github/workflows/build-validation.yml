@@ -1,6 +1,9 @@
 name: WITAFARMA build validation
 
 on:
+  push:
+    branches:
+      - feature/backup-consulta-historica
   pull_request:
     branches:
       - feature/conferencia-mensal-centro-cirurgico
