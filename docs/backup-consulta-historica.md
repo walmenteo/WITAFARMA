@@ -3,12 +3,12 @@
 ## Identificação e versão
 
 - Formato: `WITAFARMA_BACKUP`
-- Versão: `1`
+- Versão: `2`
 - Arquivo: ZIP sem senha, usando método STORE (sem compressão).
 - Codificação dos arquivos JSON: UTF-8.
 - Arquivo de controle: `manifesto.json`.
 
-A versão 1 contém um arquivo `dados/<tabela>.json` para cada tabela conhecida pelo inventário do WITAFARMA e arquivos binários em `storage/<bucket>/<caminho>`. O manifesto lista contagens, tamanhos e SHA-256.
+A versão 2 contém um arquivo `dados/<tabela>.json` para cada tabela conhecida pelo inventário do WITAFARMA e arquivos binários em `storage/<bucket>/<caminho>`. O manifesto lista contagens, tamanhos e SHA-256.
 
 ## Verificações ao gerar
 
@@ -35,4 +35,4 @@ O cliente Supabase usado pela aplicação não oferece uma transação de snapsh
 
 ## Compatibilidade
 
-A consulta valida o formato e a versão antes de abrir. Alterações incompatíveis na estrutura devem receber uma nova `formatVersion` e um leitor correspondente. O formato não é um mecanismo de restauração; não existe importação para produção.
+A consulta aceita somente a versão 2 e valida o formato antes de abrir. Backups experimentais da versão 1, que não registravam inventário de Storage nem validação completa do schema, são recusados para não serem apresentados como completos. Alterações incompatíveis na estrutura devem receber uma nova `formatVersion` e um leitor correspondente. O formato não é um mecanismo de restauração; não existe importação para produção.
