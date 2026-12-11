@@ -324,6 +324,7 @@ export default function BackupCenter({ currentUser }) {
       const files = [];
       const inventory = [];
       const storageInventory = [];
+      const storageBucketInventory = [];
       const startedAt = new Date().toISOString();
 
       setStatus('Validando a permissão administrativa no cadastro central…');
@@ -365,6 +366,7 @@ export default function BackupCenter({ currentUser }) {
         '. O backup foi cancelado porque não é possível confirmar a completude dos arquivos.');
       for (const bucket of buckets || []) {
         const paths = await listBucketFiles(bucket);
+        storageBucketInventory.push({ name: bucket.name, public: Boolean(bucket.public), fileCount: paths.length });
         for (const path of paths) {
           if (!safeArchivePath(path) || !safeArchivePath(bucket.name)) throw new Error('Caminho inseguro encontrado no Storage: ' + bucket.name + '/' + path);
           const { data: blob, error: downloadError } = await supabase.storage.from(bucket.name).download(path);
@@ -387,7 +389,8 @@ export default function BackupCenter({ currentUser }) {
         inventoryVerification: { method: 'PostgREST OpenAPI paths', exposedTableCount: exposedTables.size, exportedTableCount: inventory.length, missingTables: [], unexpectedTables: [] },
         tableCount: inventory.length,
         totalRows: inventory.reduce((sum, item) => sum + item.rowCount, 0),
-        storageBucketCount: (buckets || []).length,
+        storageBucketCount: storageBucketInventory.length,
+        storageBuckets: storageBucketInventory,
         storageFileCount: storageInventory.length,
         storage: storageInventory,
         snapshotConsistency: 'Leitura sequencial; contagem exata conferida antes e depois de cada tabela. O Supabase client não oferece snapshot transacional único; alterações de conteúdo sem mudança de contagem durante a exportação não podem ser excluídas.',
@@ -419,7 +422,8 @@ export default function BackupCenter({ currentUser }) {
       if (!files['manifesto.json']) throw new Error('O manifesto não existe neste arquivo.');
       const manifest = JSON.parse(decoder.decode(files['manifesto.json']));
       if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 1 ||
-          !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage)) {
+          !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage) || !Array.isArray(manifest.storageBuckets) ||
+          !manifest.inventoryVerification || manifest.inventoryVerification.exportedTableCount !== manifest.tableCount) {
         throw new Error('Formato, versão ou estrutura do manifesto não reconhecido.');
       }
       if (manifest.tableCount !== manifest.tables.length || manifest.totalRows !== manifest.tables.reduce((sum, item) => sum + item.rowCount, 0)) {
@@ -434,6 +438,8 @@ export default function BackupCenter({ currentUser }) {
           throw new Error('Manifesto contém tabela duplicada, desconhecida ou caminho inválido.');
         }
         seenTables.add(item.table);
+        if (seenStoragePaths.has(item.file)) throw new Error('Manifesto contém arquivo Storage duplicado: ' + item.file);
+        seenStoragePaths.add(item.file);
         expectedFiles.add(item.file);
         const bytes = files[item.file];
         if (!bytes) throw new Error('Arquivo ausente: ' + item.file);
@@ -448,6 +454,7 @@ export default function BackupCenter({ currentUser }) {
         throw new Error('O backup não contém exatamente todas as tabelas previstas nesta versão.');
       }
       const storageRows = [];
+      const seenStoragePaths = new Set();
       for (const item of manifest.storage) {
         if (!item || !safeArchivePath(item.bucket) || !safeArchivePath(item.path) ||
             !safeArchivePath(item.file) || item.file !== 'storage/' + item.bucket + '/' + item.path) {
@@ -464,7 +471,11 @@ export default function BackupCenter({ currentUser }) {
       if (actualFiles.length !== expectedFiles.size || actualFiles.some(name => !expectedFiles.has(name))) {
         throw new Error('O ZIP contém arquivos extras ou não listados no manifesto.');
       }
-      if (manifest.storageFileCount !== storageRows.length || manifest.storageBucketCount < 0) throw new Error('Contagem de arquivos ou buckets do Storage divergente.');
+      if (manifest.storageFileCount !== storageRows.length || manifest.storageBucketCount !== manifest.storageBuckets.length ||
+          new Set(manifest.storageBuckets.map(bucket => bucket.name)).size !== manifest.storageBuckets.length ||
+          manifest.storageBuckets.reduce((sum, bucket) => sum + bucket.fileCount, 0) !== storageRows.length) {
+        throw new Error('Contagem ou inventário de buckets/arquivos do Storage divergente.');
+      }
       const storageFiles = Object.fromEntries(storageRows.map(item => [item.file, files[item.file]]));
       tables.__storage__ = storageRows;
       setArchive({ manifest, tables, storageFiles, fileName: file.name });
