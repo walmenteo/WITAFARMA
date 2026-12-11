@@ -40,6 +40,7 @@ const PRIMARY_ORDER = {
   pp_alert_dismissals: ['user_id'],
   validity_alert_dismissals: ['user_id', 'lot_id']
 };
+const MAX_STORAGE_FILE_BYTES = 512 * 1024 * 1024;
 const SENSITIVE_KEY = /^(password|passwd|senha|password_hash|passwordhash|access_token|refresh_token|token|secret|service_role_key|api_secret)$/i;
 
 function redactSecrets(value) {
@@ -153,27 +154,157 @@ async function readAllRows(table) {
   return rows;
 }
 
+function safeArchivePath(name) {
+  if (typeof name !== 'string' || !name || name.length > 1024) return false;
+  if (name.startsWith('/') || name.startsWith('\\') || /^[a-zA-Z]:/.test(name) || name.includes('\\')) return false;
+  const parts = name.split('/');
+  return parts.every(part => part && part !== '.' && part !== '..');
+}
+
 function parseStoredZip(buffer) {
-  const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
-  const files = {};
-  let offset = 0;
-  while (offset + 4 <= view.byteLength && view.getUint32(offset, true) === 0x04034b50) {
-    const method = view.getUint16(offset + 8, true);
-    const compressedSize = view.getUint32(offset + 18, true);
-    const nameLength = view.getUint16(offset + 26, true);
-    const extraLength = view.getUint16(offset + 28, true);
-    if (method !== 0) throw new Error('O ZIP usa um método de compressão não suportado por esta versão.');
-    const nameStart = offset + 30;
-    const name = decoder.decode(bytes.slice(nameStart, nameStart + nameLength));
-    const dataStart = nameStart + nameLength + extraLength;
-    files[name] = bytes.slice(dataStart, dataStart + compressedSize);
-    offset = dataStart + compressedSize;
+  const view = new DataView(buffer);
+  const maxArchiveBytes = 1024 * 1024 * 1024;
+  const maxFileBytes = 512 * 1024 * 1024;
+  const maxEntries = 2000;
+  if (view.byteLength < 22 || view.byteLength > maxArchiveBytes) throw new Error('Tamanho do ZIP inválido ou acima do limite de 1 GiB.');
+  let eocd = -1;
+  const searchStart = Math.max(0, view.byteLength - 22 - 65535);
+  for (let i = view.byteLength - 22; i >= searchStart; i--) {
+    if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
-  if (!Object.keys(files).length) throw new Error('Não foi encontrado conteúdo ZIP compatível.');
+  if (eocd < 0) throw new Error('Estrutura final do ZIP não encontrada.');
+  const disk = view.getUint16(eocd + 4, true);
+  const centralDisk = view.getUint16(eocd + 6, true);
+  const diskEntries = view.getUint16(eocd + 8, true);
+  const totalEntries = view.getUint16(eocd + 10, true);
+  const centralSize = view.getUint32(eocd + 12, true);
+  const centralOffset = view.getUint32(eocd + 16, true);
+  const commentLength = view.getUint16(eocd + 20, true);
+  if (disk || centralDisk || diskEntries !== totalEntries) throw new Error('ZIP dividido em múltiplos volumes não é aceito.');
+  if (totalEntries === 0xffff || centralSize === 0xffffffff || centralOffset === 0xffffffff) throw new Error('ZIP64 não é suportado por esta versão.');
+  if (!totalEntries || totalEntries > maxEntries) throw new Error('Quantidade de arquivos inválida no ZIP.');
+  if (eocd + 22 + commentLength !== view.byteLength) throw new Error('Rodapé do ZIP contém dados inconsistentes.');
+  if (centralOffset + centralSize !== eocd) throw new Error('Diretório central do ZIP inconsistente.');
+
+  const files = Object.create(null);
+  const seenLocalOffsets = new Set();
+  let cursor = centralOffset;
+  let totalUncompressed = 0;
+  for (let index = 0; index < totalEntries; index++) {
+    if (cursor + 46 > eocd || view.getUint32(cursor, true) !== 0x02014b50) throw new Error('Entrada inválida no diretório central do ZIP.');
+    const flags = view.getUint16(cursor + 8, true);
+    const method = view.getUint16(cursor + 10, true);
+    const expectedCrc = view.getUint32(cursor + 16, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const entryCommentLength = view.getUint16(cursor + 32, true);
+    const startDisk = view.getUint16(cursor + 34, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const end = cursor + 46 + nameLength + extraLength + entryCommentLength;
+    if (end > eocd || startDisk !== 0) throw new Error('Metadados de entrada ZIP inválidos.');
+    if (flags & 0x0001) throw new Error('ZIP criptografado não é aceito.');
+    if (flags & 0x0008) throw new Error('ZIP com descritor de dados não é aceito.');
+    if (method !== 0 || compressedSize !== uncompressedSize) throw new Error('Esta versão aceita somente arquivos ZIP sem compressão (STORE).');
+    if (uncompressedSize > maxFileBytes) throw new Error('Um arquivo do ZIP excede o limite de 512 MiB.');
+    totalUncompressed += uncompressedSize;
+    if (totalUncompressed > maxArchiveBytes) throw new Error('O conteúdo descompactado excede o limite de 1 GiB.');
+    const name = decoder.decode(bytes.slice(cursor + 46, cursor + 46 + nameLength));
+    if (!safeArchivePath(name) || name.endsWith('/')) throw new Error('Caminho de arquivo inseguro ou inválido no ZIP.');
+    if (Object.prototype.hasOwnProperty.call(files, name)) throw new Error('O ZIP contém uma entrada duplicada: ' + name);
+    if (seenLocalOffsets.has(localOffset)) throw new Error('O ZIP contém entradas locais sobrepostas.');
+    seenLocalOffsets.add(localOffset);
+    if (localOffset + 30 > centralOffset || view.getUint32(localOffset, true) !== 0x04034b50) throw new Error('Cabeçalho local inválido para ' + name + '.');
+    const localFlags = view.getUint16(localOffset + 6, true);
+    const localMethod = view.getUint16(localOffset + 8, true);
+    const localCrc = view.getUint32(localOffset + 14, true);
+    const localCompressed = view.getUint32(localOffset + 18, true);
+    const localUncompressed = view.getUint32(localOffset + 22, true);
+    const localNameLength = view.getUint16(localOffset + 26, true);
+    const localExtraLength = view.getUint16(localOffset + 28, true);
+    const localName = decoder.decode(bytes.slice(localOffset + 30, localOffset + 30 + localNameLength));
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    const dataEnd = dataStart + compressedSize;
+    if (localFlags !== flags || localMethod !== method || localCrc !== expectedCrc ||
+        localCompressed !== compressedSize || localUncompressed !== uncompressedSize || localName !== name) {
+      throw new Error('Cabeçalho local e diretório central divergem em ' + name + '.');
+    }
+    if (dataStart < localOffset || dataEnd > centralOffset) throw new Error('Conteúdo truncado ou sobreposto em ' + name + '.');
+    const content = bytes.slice(dataStart, dataEnd);
+    if (crc32(content) !== expectedCrc) throw new Error('CRC32 inválido em ' + name + '.');
+    files[name] = content;
+    cursor = end;
+  }
+  if (cursor !== eocd) throw new Error('O diretório central contém dados inesperados.');
   return files;
 }
 
+async function discoverApiTables() {
+  const restUrl = supabase.rest?.url;
+  const apiKey = supabase.supabaseKey;
+  if (!restUrl || !apiKey) throw new Error('Não foi possível consultar o inventário publicado da API Supabase.');
+  const response = await fetch(restUrl.replace(/\/$/, '') + '/', {
+    headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey },
+    cache: 'no-store'
+  });
+  if (!response.ok) throw new Error('Não foi possível verificar as tabelas publicadas no Supabase (HTTP ' + response.status + ').');
+  const spec = await response.json();
+  const paths = Object.keys(spec.paths || {});
+  if (!paths.length) throw new Error('A API Supabase não forneceu um inventário verificável de tabelas.');
+  return new Set(paths.filter(path => path.startsWith('/') && !path.startsWith('/rpc/')).map(path => path.slice(1)));
+}
+
+async function readAllRows(table) {
+  const pageSize = 1000;
+  const rows = [];
+  const orderFields = PRIMARY_ORDER[table] || ['id'];
+  let expectedCount = null;
+  for (let start = 0; ; start += pageSize) {
+    let query = supabase.from(table).select('*', { count: start === 0 ? 'exact' : undefined });
+    for (const field of orderFields) query = query.order(field, { ascending: true });
+    const { data, error, count } = await query.range(start, start + pageSize - 1);
+    if (error) throw new Error(table + ': ' + error.message);
+    if (start === 0) {
+      if (!Number.isInteger(count)) throw new Error(table + ': o Supabase não retornou a contagem exata inicial.');
+      expectedCount = count;
+    }
+    rows.push(...(data || []));
+    if (!data || data.length < pageSize) {
+      if (rows.length !== expectedCount) throw new Error(table + ': esperados ' + expectedCount + ' registros, lidos ' + rows.length + '.');
+      break;
+    }
+  }
+  const { count: finalCount, error: countError } = await supabase.from(table).select('*', { count: 'exact', head: true });
+  if (countError) throw new Error(table + ': falha ao conferir a contagem final: ' + countError.message);
+  if (!Number.isInteger(finalCount) || finalCount !== expectedCount || rows.length !== finalCount) {
+    throw new Error(table + ': a quantidade de registros mudou durante o backup (inicial: ' + expectedCount + '; final: ' + finalCount + '). Gere novamente em outro momento.');
+  }
+  return { rows, countBefore: expectedCount, countAfter: finalCount };
+}
+
+async function listBucketFiles(bucket) {
+  const files = [];
+  const folders = [''];
+  const visited = new Set();
+  while (folders.length) {
+    const folder = folders.shift();
+    if (visited.has(folder)) continue;
+    visited.add(folder);
+    for (let offset = 0; ; offset += 100) {
+      const { data, error } = await supabase.storage.from(bucket.name).list(folder, { limit: 100, offset, sortBy: { column: 'name', order: 'asc' } });
+      if (error) throw new Error('Storage/' + bucket.name + (folder ? '/' + folder : '') + ': ' + error.message);
+      const entries = data || [];
+      for (const entry of entries) {
+        if (entry.id === null && entry.name) folders.push(folder ? folder + '/' + entry.name : entry.name);
+        else if (entry.name) files.push(folder ? folder + '/' + entry.name : entry.name);
+      }
+      if (entries.length < 100) break;
+    }
+  }
+  return files;
+}
 function Panel({ children }) {
   return <section style={{ background: 'var(--panel, #fff)', border: '1px solid var(--border, #dbe3ec)', borderRadius: 14, padding: 20, marginBottom: 18 }}>{children}</section>;
 }
