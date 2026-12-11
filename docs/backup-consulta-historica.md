@@ -15,7 +15,7 @@ A versão 2 contém um arquivo `dados/<tabela>.json` para cada tabela conhecida 
 1. Valida o administrador no banco por meio da função existente `validity_assert_admin`, que confere o cadastro ativo em `pp_users`.
 2. Compara as tabelas publicadas no documento OpenAPI do PostgREST com o inventário versionado do WITAFARMA. Se houver tabela nova, ausente ou não mapeada, cancela a exportação.
 3. Lê cada tabela em páginas, usando ordenação estável e contagem exata antes e depois. Se a contagem mudar, cancela.
-4. Enumera buckets e objetos do Storage e baixa cada arquivo. A chave atual precisa ter permissão de leitura (`SELECT`) em `storage.buckets` para listar buckets e em `storage.objects` para listar/baixar objetos. Qualquer erro de permissão, listagem ou download cancela o backup; o código não amplia políticas nem usa chave secreta no navegador.
+4. Enumera buckets e objetos do Storage, baixa cada arquivo e enumera novamente os caminhos de cada bucket para detectar inclusão/remoção durante o processo. A chave atual precisa ter permissão de leitura (`SELECT`) em `storage.buckets` para listar buckets e em `storage.objects` para listar/baixar objetos. Qualquer erro de permissão, listagem ou download cancela o backup; o código não amplia políticas nem usa chave secreta no navegador.
 5. Remove recursivamente chaves de credenciais/segredos reconhecidas pelo filtro do exportador.
 6. Calcula SHA-256 dos arquivos e gera o manifesto antes de montar o ZIP.
 
@@ -31,7 +31,7 @@ A consulta carrega os registros e os arquivos na memória da sessão atual, orga
 
 ## Limite de consistência
 
-O cliente Supabase usado pela aplicação não oferece uma transação de snapshot abrangendo todas as tabelas e buckets. O exportador confere a contagem antes e depois de cada tabela, mas uma alteração de conteúdo que mantenha a mesma contagem durante a leitura não pode ser descartada. O manifesto registra expressamente essa limitação.
+O cliente Supabase usado pela aplicação não oferece uma transação de snapshot abrangendo todas as tabelas e buckets. O exportador confere a contagem antes e depois de cada tabela e a lista de caminhos de cada bucket antes/depois dos downloads. Alterações de conteúdo mantendo a mesma contagem ou o mesmo caminho durante a leitura não podem ser descartadas. O manifesto registra expressamente essa limitação.
 
 ## Compatibilidade
 
