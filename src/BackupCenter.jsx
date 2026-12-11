@@ -431,7 +431,9 @@ export default function BackupCenter({ currentUser }) {
       if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 2 ||
           !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage) || !Array.isArray(manifest.storageBuckets) ||
           !manifest.inventoryVerification || manifest.inventoryVerification.exportedTableCount !== manifest.tableCount ||
-          manifest.inventoryVerification.exposedTableCount !== manifest.tableCount) {
+          manifest.inventoryVerification.exposedTableCount !== manifest.tableCount ||
+          !Array.isArray(manifest.inventoryVerification.missingTables) || manifest.inventoryVerification.missingTables.length ||
+          !Array.isArray(manifest.inventoryVerification.unexpectedTables) || manifest.inventoryVerification.unexpectedTables.length) {
         throw new Error('Formato, versão ou estrutura do manifesto não reconhecido.');
       }
       if (!Number.isSafeInteger(manifest.tableCount) || !Number.isSafeInteger(manifest.totalRows) ||
@@ -453,7 +455,7 @@ export default function BackupCenter({ currentUser }) {
         seenTables.add(item.table);
         expectedFiles.add(item.file);
         const bytes = files[item.file];
-        if (!bytes) throw new Error('Arquivo ausente: ' + item.file);
+        if (!bytes || bytes.length !== item.sizeBytes) throw new Error('Arquivo ausente ou com tamanho divergente: ' + item.file);
         if (await sha256(bytes) !== item.sha256) throw new Error('Falha SHA-256 em ' + item.table + '.');
         const rows = JSON.parse(decoder.decode(bytes));
         if (!Array.isArray(rows) || rows.length !== item.rowCount || item.exportedCount !== item.rowCount) {
