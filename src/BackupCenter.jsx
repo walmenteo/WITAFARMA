@@ -27,6 +27,10 @@ const TABLES = [
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+const PRIMARY_ORDER = {
+  pp_alert_dismissals: ['user_id'],
+  validity_alert_dismissals: ['user_id', 'lot_id']
+};
 const SENSITIVE_KEY = /^(password|passwd|senha|password_hash|passwordhash|access_token|refresh_token|token|secret|service_role_key|api_secret)$/i;
 
 function redactSecrets(value) {
@@ -121,12 +125,22 @@ async function sha256(bytes) {
 async function readAllRows(table) {
   const pageSize = 1000;
   const rows = [];
+  const orderFields = PRIMARY_ORDER[table] || ['id'];
   for (let start = 0; ; start += pageSize) {
-    const end = start + pageSize - 1;
-    const { data, error } = await supabase.from(table).select('*').range(start, end);
+    let query = supabase.from(table).select('*', { count: start === 0 ? 'exact' : undefined });
+    for (const field of orderFields) query = query.order(field, { ascending: true });
+    const { data, error, count } = await query.range(start, start + pageSize - 1);
     if (error) throw new Error(table + ': ' + error.message);
     rows.push(...(data || []));
-    if (!data || data.length < pageSize) break;
+    if (start === 0 && Number.isInteger(count) && count !== rows.length && (!data || data.length < pageSize)) {
+      throw new Error(table + ': contagem inconsistente durante a exportação.');
+    }
+    if (!data || data.length < pageSize) {
+      if (Number.isInteger(count) && rows.length !== count) {
+        throw new Error(table + ': esperados ' + count + ' registros, lidos ' + rows.length + '.');
+      }
+      break;
+    }
   }
   return rows;
 }
@@ -180,6 +194,7 @@ export default function BackupCenter({ currentUser }) {
     try {
       const files = [];
       const inventory = [];
+      const startedAt = new Date().toISOString();
       for (let index = 0; index < TABLES.length; index++) {
         const table = TABLES[index];
         setStatus('Exportando ' + table + ' (' + (index + 1) + '/' + TABLES.length + ')…');
@@ -193,7 +208,8 @@ export default function BackupCenter({ currentUser }) {
       const manifest = {
         format: 'WITAFARMA_BACKUP',
         formatVersion: 1,
-        createdAt: new Date().toISOString(),
+        createdAt: startedAt,
+        finishedAt: new Date().toISOString(),
         createdBy: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
         database: 'Supabase',
         tableCount: inventory.length,
