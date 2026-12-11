@@ -438,8 +438,6 @@ export default function BackupCenter({ currentUser }) {
           throw new Error('Manifesto contém tabela duplicada, desconhecida ou caminho inválido.');
         }
         seenTables.add(item.table);
-        if (seenStoragePaths.has(item.file)) throw new Error('Manifesto contém arquivo Storage duplicado: ' + item.file);
-        seenStoragePaths.add(item.file);
         expectedFiles.add(item.file);
         const bytes = files[item.file];
         if (!bytes) throw new Error('Arquivo ausente: ' + item.file);
