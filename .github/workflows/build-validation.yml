@@ -1,0 +1,22 @@
+name: WITAFARMA build validation
+
+on:
+  pull_request:
+    branches:
+      - feature/conferencia-mensal-centro-cirurgico
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm install
+      - name: Build application
+        run: npm run build
