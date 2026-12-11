@@ -326,6 +326,14 @@ export default function BackupCenter({ currentUser }) {
       const storageInventory = [];
       const startedAt = new Date().toISOString();
 
+      setStatus('Validando a permissão administrativa no cadastro central…');
+      const { error: adminError } = await supabase.rpc('validity_assert_admin', {
+        p_actor_id: String(currentUser.id),
+        p_actor_name: String(currentUser.name || ''),
+        p_actor_role: String(currentUser.role || '')
+      });
+      if (adminError) throw new Error('A validação administrativa no banco falhou: ' + adminError.message);
+
       setStatus('Conferindo o inventário de tabelas publicado pelo Supabase…');
       const exposedTables = await discoverApiTables();
       const missingFromBackup = [...exposedTables].filter(name => !TABLES.includes(name));
