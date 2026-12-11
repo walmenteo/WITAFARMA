@@ -352,6 +352,7 @@ export default function BackupCenter({ currentUser }) {
         const safeRows = redactSecrets(result.rows);
         const bytes = encoder.encode(JSON.stringify(safeRows, null, 2));
         const fileName = 'dados/' + table + '.json';
+        if (bytes.length > MAX_STORAGE_FILE_BYTES) throw new Error(table + ': o arquivo JSON excede 512 MiB.');
         files.push({ name: fileName, bytes });
         inventory.push({
           table, rowCount: result.rows.length, exportedCount: safeRows.length,
@@ -399,6 +400,10 @@ export default function BackupCenter({ currentUser }) {
         tables: inventory
       };
       files.push({ name: 'manifesto.json', bytes: encoder.encode(JSON.stringify(manifest, null, 2)) });
+      const archiveBytes = files.reduce((sum, item) => sum + item.bytes.length, 0);
+      if (files.length > 2000 || archiveBytes > 1024 * 1024 * 1024) {
+        throw new Error('O backup excede os limites desta versão (2.000 arquivos ou 1 GiB).');
+      }
       const blob = makeZip(files);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const url = URL.createObjectURL(blob);
@@ -423,7 +428,8 @@ export default function BackupCenter({ currentUser }) {
       const manifest = JSON.parse(decoder.decode(files['manifesto.json']));
       if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 1 ||
           !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage) || !Array.isArray(manifest.storageBuckets) ||
-          !manifest.inventoryVerification || manifest.inventoryVerification.exportedTableCount !== manifest.tableCount) {
+          !manifest.inventoryVerification || manifest.inventoryVerification.exportedTableCount !== manifest.tableCount ||
+          manifest.inventoryVerification.exposedTableCount !== manifest.tableCount) {
         throw new Error('Formato, versão ou estrutura do manifesto não reconhecido.');
       }
       if (manifest.tableCount !== manifest.tables.length || manifest.totalRows !== manifest.tables.reduce((sum, item) => sum + item.rowCount, 0)) {
@@ -458,6 +464,8 @@ export default function BackupCenter({ currentUser }) {
             !safeArchivePath(item.file) || item.file !== 'storage/' + item.bucket + '/' + item.path) {
           throw new Error('Manifesto contém caminho inválido de arquivo do Storage.');
         }
+        if (seenStoragePaths.has(item.file)) throw new Error('Manifesto contém arquivo Storage duplicado: ' + item.file);
+        seenStoragePaths.add(item.file);
         expectedFiles.add(item.file);
         const bytes = files[item.file];
         if (!bytes || bytes.length !== item.sizeBytes || await sha256(bytes) !== item.sha256) {
