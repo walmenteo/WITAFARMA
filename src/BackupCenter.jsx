@@ -31,7 +31,8 @@ const MODULES = [
   { id: 'audit', label: 'Auditoria Farmacêutica', tables: ['pp_pharmacy_audit_state'] },
   { id: 'validity', label: 'Gestão de Validade', tables: ['validity_lots', 'validity_movements', 'validity_alert_settings', 'validity_alert_dismissals'] },
   { id: 'stock', label: 'Conferência de Estoque', tables: ['pp_monthly_stock_audit', 'pp_monthly_stock_employees', 'pp_monthly_stock_items', 'pp_monthly_stock_periods', 'pp_monthly_stock_rotation'] },
-  { id: 'general', label: 'Dados gerais e configurações', tables: ['witafarma_report_branding'] }
+  { id: 'general', label: 'Dados gerais e configurações', tables: ['witafarma_report_branding'] },
+  { id: 'storage', label: 'Arquivos do Storage', tables: ['__storage__'] }
 ];
 
 const encoder = new TextEncoder();
@@ -130,28 +131,6 @@ function makeZip(files) {
 async function sha256(bytes) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return [...new Uint8Array(digest)].map(v => v.toString(16).padStart(2, '0')).join('');
-}
-
-async function readAllRows(table) {
-  const pageSize = 1000;
-  const rows = [];
-  const orderFields = PRIMARY_ORDER[table] || ['id'];
-  let expectedCount = null;
-  for (let start = 0; ; start += pageSize) {
-    let query = supabase.from(table).select('*', { count: start === 0 ? 'exact' : undefined });
-    for (const field of orderFields) query = query.order(field, { ascending: true });
-    const { data, error, count } = await query.range(start, start + pageSize - 1);
-    if (error) throw new Error(table + ': ' + error.message);
-    if (start === 0 && Number.isInteger(count)) expectedCount = count;
-    rows.push(...(data || []));
-    if (!data || data.length < pageSize) {
-      if (expectedCount !== null && rows.length !== expectedCount) {
-        throw new Error(table + ': esperados ' + expectedCount + ' registros, lidos ' + rows.length + '.');
-      }
-      break;
-    }
-  }
-  return rows;
 }
 
 function safeArchivePath(name) {
@@ -336,17 +315,52 @@ export default function BackupCenter({ currentUser }) {
     try {
       const files = [];
       const inventory = [];
+      const storageInventory = [];
       const startedAt = new Date().toISOString();
+
+      setStatus('Conferindo o inventário de tabelas publicado pelo Supabase…');
+      const exposedTables = await discoverApiTables();
+      const missingFromBackup = [...exposedTables].filter(name => !TABLES.includes(name));
+      const noLongerExposed = TABLES.filter(name => !exposedTables.has(name));
+      if (missingFromBackup.length || noLongerExposed.length) {
+        throw new Error('Inventário de tabelas divergente. Novas/não mapeadas: ' +
+          (missingFromBackup.join(', ') || 'nenhuma') + '. Não localizadas na API: ' +
+          (noLongerExposed.join(', ') || 'nenhuma') + '. O backup foi cancelado para evitar omissão.');
+      }
+
       for (let index = 0; index < TABLES.length; index++) {
         const table = TABLES[index];
-        setStatus('Exportando ' + table + ' (' + (index + 1) + '/' + TABLES.length + ')…');
-        const rows = await readAllRows(table);
-        const safeRows = redactSecrets(rows);
+        setStatus('Exportando tabela ' + table + ' (' + (index + 1) + '/' + TABLES.length + ')…');
+        const result = await readAllRows(table);
+        const safeRows = redactSecrets(result.rows);
         const bytes = encoder.encode(JSON.stringify(safeRows, null, 2));
         const fileName = 'dados/' + table + '.json';
         files.push({ name: fileName, bytes });
-        inventory.push({ table, rowCount: rows.length, exportedCount: safeRows.length, file: fileName, sha256: await sha256(bytes) });
+        inventory.push({
+          table, rowCount: result.rows.length, exportedCount: safeRows.length,
+          countBefore: result.countBefore, countAfter: result.countAfter,
+          file: fileName, sizeBytes: bytes.length, sha256: await sha256(bytes)
+        });
       }
+
+      setStatus('Enumerando buckets e arquivos do Supabase Storage…');
+      const { data: buckets, error: bucketError } = await supabase.storage.listBuckets();
+      if (bucketError) throw new Error('Não foi possível enumerar os buckets do Storage: ' + bucketError.message +
+        '. O backup foi cancelado porque não é possível confirmar a completude dos arquivos.');
+      for (const bucket of buckets || []) {
+        const paths = await listBucketFiles(bucket);
+        for (const path of paths) {
+          if (!safeArchivePath(path) || !safeArchivePath(bucket.name)) throw new Error('Caminho inseguro encontrado no Storage: ' + bucket.name + '/' + path);
+          const { data: blob, error: downloadError } = await supabase.storage.from(bucket.name).download(path);
+          if (downloadError || !blob) throw new Error('Não foi possível baixar Storage/' + bucket.name + '/' + path + ': ' + (downloadError?.message || 'arquivo vazio/inacessível'));
+          if (blob.size > MAX_STORAGE_FILE_BYTES) throw new Error('Arquivo Storage/' + bucket.name + '/' + path + ' excede 512 MiB.');
+          const bytes = new Uint8Array(await blob.arrayBuffer());
+          const fileName = 'storage/' + bucket.name + '/' + path;
+          files.push({ name: fileName, bytes });
+          storageInventory.push({ bucket: bucket.name, path, file: fileName, sizeBytes: bytes.length, sha256: await sha256(bytes) });
+        }
+      }
+
       const manifest = {
         format: 'WITAFARMA_BACKUP',
         formatVersion: 1,
@@ -354,10 +368,15 @@ export default function BackupCenter({ currentUser }) {
         finishedAt: new Date().toISOString(),
         createdBy: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
         database: 'Supabase',
+        inventoryVerification: { method: 'PostgREST OpenAPI paths', exposedTableCount: exposedTables.size, exportedTableCount: inventory.length, missingTables: [], unexpectedTables: [] },
         tableCount: inventory.length,
         totalRows: inventory.reduce((sum, item) => sum + item.rowCount, 0),
+        storageBucketCount: (buckets || []).length,
+        storageFileCount: storageInventory.length,
+        storage: storageInventory,
+        snapshotConsistency: 'Leitura sequencial; contagem exata conferida antes e depois de cada tabela. O Supabase client não oferece snapshot transacional único; alterações de conteúdo sem mudança de contagem durante a exportação não podem ser excluídas.',
         redaction: 'Campos de credenciais e segredos foram removidos recursivamente.',
-        compression: 'ZIP STORE; arquivos JSON UTF-8.',
+        compression: 'ZIP STORE; arquivos JSON UTF-8 e arquivos binários sem alteração.',
         tables: inventory
       };
       files.push({ name: 'manifesto.json', bytes: encoder.encode(JSON.stringify(manifest, null, 2)) });
@@ -367,8 +386,10 @@ export default function BackupCenter({ currentUser }) {
       const link = document.createElement('a');
       link.href = url; link.download = 'WITAFARMA-backup-' + stamp + '.zip';
       document.body.appendChild(link); link.click(); link.remove();
-      URL.revokeObjectURL(url);
-      setStatus('Backup gerado: ' + inventory.length + ' tabelas e ' + manifest.totalRows.toLocaleString('pt-BR') + ' registros exportados. Confira o ZIP salvo no computador.');
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setStatus('Backup validado e gerado: ' + inventory.length + ' tabelas, ' +
+        manifest.totalRows.toLocaleString('pt-BR') + ' registros e ' + storageInventory.length +
+        ' arquivos do Storage. ZIP sem senha.');
     } catch (e) {
       setError('Backup interrompido. Nenhum arquivo foi declarado como completo. ' + (e?.message || String(e)));
       setStatus('');
@@ -381,24 +402,60 @@ export default function BackupCenter({ currentUser }) {
       const files = parseStoredZip(await file.arrayBuffer());
       if (!files['manifesto.json']) throw new Error('O manifesto não existe neste arquivo.');
       const manifest = JSON.parse(decoder.decode(files['manifesto.json']));
-      if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 1) throw new Error('Formato ou versão de backup não reconhecido.');
+      if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 1 ||
+          !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage)) {
+        throw new Error('Formato, versão ou estrutura do manifesto não reconhecido.');
+      }
+      if (manifest.tableCount !== manifest.tables.length || manifest.totalRows !== manifest.tables.reduce((sum, item) => sum + item.rowCount, 0)) {
+        throw new Error('Contagens gerais do manifesto não conferem.');
+      }
       const tables = {};
-      for (const item of manifest.tables || []) {
+      const expectedFiles = new Set(['manifesto.json']);
+      const seenTables = new Set();
+      for (const item of manifest.tables) {
+        if (!item || typeof item.table !== 'string' || seenTables.has(item.table) ||
+            !TABLES.includes(item.table) || !safeArchivePath(item.file) || item.file !== 'dados/' + item.table + '.json') {
+          throw new Error('Manifesto contém tabela duplicada, desconhecida ou caminho inválido.');
+        }
+        seenTables.add(item.table);
+        expectedFiles.add(item.file);
         const bytes = files[item.file];
         if (!bytes) throw new Error('Arquivo ausente: ' + item.file);
-        if (await sha256(bytes) !== item.sha256) throw new Error('Falha de integridade em ' + item.table + '. O conteúdo foi alterado ou está corrompido.');
+        if (await sha256(bytes) !== item.sha256) throw new Error('Falha SHA-256 em ' + item.table + '.');
         const rows = JSON.parse(decoder.decode(bytes));
-        if (!Array.isArray(rows) || rows.length !== item.rowCount) throw new Error('Contagem divergente na tabela ' + item.table + '.');
+        if (!Array.isArray(rows) || rows.length !== item.rowCount || item.exportedCount !== item.rowCount) {
+          throw new Error('Contagem divergente na tabela ' + item.table + '.');
+        }
         tables[item.table] = rows;
       }
-      if (Object.keys(tables).length !== manifest.tableCount) throw new Error('A quantidade de tabelas não corresponde ao manifesto.');
+      if (seenTables.size !== TABLES.length || TABLES.some(name => !seenTables.has(name))) {
+        throw new Error('O backup não contém exatamente todas as tabelas previstas nesta versão.');
+      }
+      const storageRows = [];
+      for (const item of manifest.storage) {
+        if (!item || !safeArchivePath(item.bucket) || !safeArchivePath(item.path) ||
+            !safeArchivePath(item.file) || item.file !== 'storage/' + item.bucket + '/' + item.path) {
+          throw new Error('Manifesto contém caminho inválido de arquivo do Storage.');
+        }
+        expectedFiles.add(item.file);
+        const bytes = files[item.file];
+        if (!bytes || bytes.length !== item.sizeBytes || await sha256(bytes) !== item.sha256) {
+          throw new Error('Arquivo do Storage ausente, alterado ou com tamanho divergente: ' + item.file);
+        }
+        storageRows.push({ bucket: item.bucket, path: item.path, sizeBytes: item.sizeBytes, sha256: item.sha256 });
+      }
+      const actualFiles = Object.keys(files);
+      if (actualFiles.length !== expectedFiles.size || actualFiles.some(name => !expectedFiles.has(name))) {
+        throw new Error('O ZIP contém arquivos extras ou não listados no manifesto.');
+      }
+      tables.__storage__ = storageRows;
       setArchive({ manifest, tables, fileName: file.name });
-      const availableTables = new Set((manifest.tables || []).map(item => item.table));
+      const availableTables = new Set([...seenTables, '__storage__']);
       const firstModule = MODULES.find(module => module.tables.some(name => availableTables.has(name))) || MODULES[0];
       setModuleId(firstModule.id);
-      setTableName(firstModule.tables.find(name => availableTables.has(name)) || manifest.tables?.[0]?.table || '');
+      setTableName(firstModule.tables.find(name => availableTables.has(name)) || manifest.tables[0]?.table || '');
       setVerified(true);
-      setStatus('Consulta histórica aberta em memória. Os dados são somente leitura e não são enviados ao Supabase.');
+      setStatus('Consulta histórica aberta em memória. Tabelas e arquivos foram verificados; os dados são somente leitura e não são enviados ao Supabase.');
     } catch (e) { setError(e?.message || String(e)); setStatus(''); }
     finally { setBusy(false); }
   };
@@ -410,7 +467,7 @@ export default function BackupCenter({ currentUser }) {
     </div>
     <Panel>
       <h2 style={{ marginTop: 0 }}>Gerar backup completo</h2>
-      <p>Exporta as 21 tabelas identificadas no inventário do banco, preservando os registros e estruturas JSON. Campos de credenciais e segredos são removidos. Se alguma tabela falhar na leitura, o backup é interrompido.</p>
+      <p>Exporta as tabelas identificadas na API e os arquivos acessíveis do Supabase Storage. O ZIP inclui manifesto e hashes; se o inventário, a leitura ou a validação falhar, o backup é interrompido.</p>
       <button className="btn primary" type="button" disabled={busy} onClick={createBackup}>{busy ? 'Processando…' : 'Gerar e baixar backup ZIP'}</button>
     </Panel>
     <Panel>
@@ -420,7 +477,7 @@ export default function BackupCenter({ currentUser }) {
       {archive && <div style={{ marginTop: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
           <strong style={{ color: '#087f5b' }}>✓ INTEGRIDADE VERIFICADA — CONSULTA HISTÓRICA</strong>
-          <button className="btn secondary" type="button" onClick={() => { setArchive(null); setVerified(false); setTableName(''); setModuleId('handover'); setFilter(''); setStatus('Consulta histórica encerrada.'); }}>Fechar consulta histórica</button>
+          <button className="btn secondary" type="button" onClick={() => { setArchive(null); setVerified(false); setTableName(''); setModuleId('handover'); setFilter(''); setStatus('Consulta histórica encerrada; os dados arquivados foram descartados da memória.'); }}>Fechar consulta histórica</button>
         </div>
         <p><b>Arquivo:</b> {archive.fileName}<br/><b>Data:</b> {new Date(archive.manifest.createdAt).toLocaleString('pt-BR')}<br/><b>Tabelas:</b> {archive.manifest.tableCount} · <b>Registros:</b> {archive.manifest.totalRows.toLocaleString('pt-BR')}</p>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, margin: '14px 0' }}>
@@ -439,7 +496,7 @@ export default function BackupCenter({ currentUser }) {
             <select value={tableName} onChange={e => { setTableName(e.target.value); setFilter(''); }} aria-label="Conjunto de dados histórico">
               {moduleTables.map(name => {
                 const item = archive.manifest.tables.find(entry => entry.table === name);
-                return <option key={name} value={name}>{name} ({item?.rowCount ?? 0})</option>;
+                return <option key={name} value={name}>{name} ({archive.tables[name]?.length ?? item?.rowCount ?? 0})</option>;
               })}
             </select>
           </label>
