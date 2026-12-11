@@ -168,6 +168,7 @@ function parseStoredZip(buffer) {
 
   const files = Object.create(null);
   const seenLocalOffsets = new Set();
+  const localRanges = [];
   let cursor = centralOffset;
   let totalUncompressed = 0;
   for (let index = 0; index < totalEntries; index++) {
@@ -214,9 +215,16 @@ function parseStoredZip(buffer) {
     const content = bytes.slice(dataStart, dataEnd);
     if (crc32(content) !== expectedCrc) throw new Error('CRC32 inválido em ' + name + '.');
     files[name] = content;
+    localRanges.push({ start: localOffset, end: dataEnd, name });
     cursor = end;
   }
   if (cursor !== eocd) throw new Error('O diretório central contém dados inesperados.');
+  localRanges.sort((a, b) => a.start - b.start);
+  for (let index = 1; index < localRanges.length; index++) {
+    if (localRanges[index].start < localRanges[index - 1].end) {
+      throw new Error('Entradas ZIP sobrepostas: ' + localRanges[index - 1].name + ' e ' + localRanges[index].name + '.');
+    }
+  }
   return files;
 }
 
@@ -442,14 +450,16 @@ export default function BackupCenter({ currentUser }) {
         if (!bytes || bytes.length !== item.sizeBytes || await sha256(bytes) !== item.sha256) {
           throw new Error('Arquivo do Storage ausente, alterado ou com tamanho divergente: ' + item.file);
         }
-        storageRows.push({ bucket: item.bucket, path: item.path, sizeBytes: item.sizeBytes, sha256: item.sha256 });
+        storageRows.push({ bucket: item.bucket, path: item.path, file: item.file, sizeBytes: item.sizeBytes, sha256: item.sha256 });
       }
       const actualFiles = Object.keys(files);
       if (actualFiles.length !== expectedFiles.size || actualFiles.some(name => !expectedFiles.has(name))) {
         throw new Error('O ZIP contém arquivos extras ou não listados no manifesto.');
       }
+      if (manifest.storageFileCount !== storageRows.length || manifest.storageBucketCount < 0) throw new Error('Contagem de arquivos ou buckets do Storage divergente.');
+      const storageFiles = Object.fromEntries(storageRows.map(item => [item.file, files[item.file]]));
       tables.__storage__ = storageRows;
-      setArchive({ manifest, tables, fileName: file.name });
+      setArchive({ manifest, tables, storageFiles, fileName: file.name });
       const availableTables = new Set([...seenTables, '__storage__']);
       const firstModule = MODULES.find(module => module.tables.some(name => availableTables.has(name))) || MODULES[0];
       setModuleId(firstModule.id);
@@ -508,11 +518,19 @@ export default function BackupCenter({ currentUser }) {
         <div style={{ display: 'grid', gap: 10, maxHeight: 560, overflow: 'auto' }}>
           {filteredRows.map((row, index) => <article key={row?.id || row?.user_id || row?.lot_id || index} style={{ border: '1px solid var(--border, #dbe3ec)', borderRadius: 10, padding: 14, background: 'var(--panel, #fff)' }}>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px 16px' }}>
-              {Object.entries(row || {}).map(([key, value]) => <div key={key} style={{ minWidth: 0 }}>
+              {Object.entries(row || {}).filter(([key]) => key !== 'file').map(([key, value]) => <div key={key} style={{ minWidth: 0 }}>
                 <div style={{ color: 'var(--muted, #64748b)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', overflowWrap: 'anywhere' }}>{key.replace(/_/g, ' ')}</div>
                 <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)}</div>
               </div>)}
             </div>
+            {moduleId === 'storage' && archive.storageFiles?.[row.file] && <button className="btn secondary" type="button" style={{ marginTop: 10 }} onClick={() => {
+              const blob = new Blob([archive.storageFiles[row.file]], { type: 'application/octet-stream' });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement('a');
+              link.href = url; link.download = row.path.split('/').pop() || 'arquivo';
+              document.body.appendChild(link); link.click(); link.remove();
+              window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+            }}>Baixar arquivo arquivado</button>}
           </article>)}
           {!filteredRows.length && <p style={{ padding: 14 }}>Nenhum registro encontrado nesta área.</p>}
         </div>
