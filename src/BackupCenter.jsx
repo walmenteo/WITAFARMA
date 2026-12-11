@@ -185,8 +185,7 @@ function parseStoredZip(buffer) {
     const localOffset = view.getUint32(cursor + 42, true);
     const end = cursor + 46 + nameLength + extraLength + entryCommentLength;
     if (end > eocd || startDisk !== 0) throw new Error('Metadados de entrada ZIP inválidos.');
-    if (flags & 0x0001) throw new Error('ZIP criptografado não é aceito.');
-    if (flags & 0x0008) throw new Error('ZIP com descritor de dados não é aceito.');
+    if (flags !== 0x0800) throw new Error('O ZIP contém sinalizadores não suportados ou não está marcado como UTF-8.');
     if (method !== 0 || compressedSize !== uncompressedSize) throw new Error('Esta versão aceita somente arquivos ZIP sem compressão (STORE).');
     if (uncompressedSize > maxFileBytes) throw new Error('Um arquivo do ZIP excede o limite de 512 MiB.');
     totalUncompressed += uncompressedSize;
@@ -233,14 +232,14 @@ async function discoverApiTables() {
   const apiKey = supabase.supabaseKey;
   if (!restUrl || !apiKey) throw new Error('Não foi possível consultar o inventário publicado da API Supabase.');
   const response = await fetch(restUrl.replace(/\/$/, '') + '/', {
-    headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey },
+    headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey, Accept: 'application/openapi+json' },
     cache: 'no-store'
   });
   if (!response.ok) throw new Error('Não foi possível verificar as tabelas publicadas no Supabase (HTTP ' + response.status + ').');
   const spec = await response.json();
   const paths = Object.keys(spec.paths || {});
   if (!paths.length) throw new Error('A API Supabase não forneceu um inventário verificável de tabelas.');
-  return new Set(paths.filter(path => path.startsWith('/') && !path.startsWith('/rpc/')).map(path => path.slice(1)));
+  return new Set(paths.filter(path => path.startsWith('/') && path !== '/' && !path.startsWith('/rpc/')).map(path => path.slice(1)));
 }
 
 async function readAllRows(table) {
@@ -382,7 +381,7 @@ export default function BackupCenter({ currentUser }) {
 
       const manifest = {
         format: 'WITAFARMA_BACKUP',
-        formatVersion: 1,
+        formatVersion: 2,
         createdAt: startedAt,
         finishedAt: new Date().toISOString(),
         createdBy: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
@@ -426,7 +425,7 @@ export default function BackupCenter({ currentUser }) {
       const files = parseStoredZip(await file.arrayBuffer());
       if (!files['manifesto.json']) throw new Error('O manifesto não existe neste arquivo.');
       const manifest = JSON.parse(decoder.decode(files['manifesto.json']));
-      if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 1 ||
+      if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 2 ||
           !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage) || !Array.isArray(manifest.storageBuckets) ||
           !manifest.inventoryVerification || manifest.inventoryVerification.exportedTableCount !== manifest.tableCount ||
           manifest.inventoryVerification.exposedTableCount !== manifest.tableCount) {
@@ -531,7 +530,7 @@ export default function BackupCenter({ currentUser }) {
             <select value={tableName} onChange={e => { setTableName(e.target.value); setFilter(''); }} aria-label="Conjunto de dados histórico">
               {moduleTables.map(name => {
                 const item = archive.manifest.tables.find(entry => entry.table === name);
-                return <option key={name} value={name}>{name} ({archive.tables[name]?.length ?? item?.rowCount ?? 0})</option>;
+                return <option key={name} value={name}>{name === '__storage__' ? 'Arquivos do Storage' : name} ({archive.tables[name]?.length ?? item?.rowCount ?? 0})</option>;
               })}
             </select>
           </label>
