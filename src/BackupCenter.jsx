@@ -126,18 +126,17 @@ async function readAllRows(table) {
   const pageSize = 1000;
   const rows = [];
   const orderFields = PRIMARY_ORDER[table] || ['id'];
+  let expectedCount = null;
   for (let start = 0; ; start += pageSize) {
     let query = supabase.from(table).select('*', { count: start === 0 ? 'exact' : undefined });
     for (const field of orderFields) query = query.order(field, { ascending: true });
     const { data, error, count } = await query.range(start, start + pageSize - 1);
     if (error) throw new Error(table + ': ' + error.message);
+    if (start === 0 && Number.isInteger(count)) expectedCount = count;
     rows.push(...(data || []));
-    if (start === 0 && Number.isInteger(count) && count !== rows.length && (!data || data.length < pageSize)) {
-      throw new Error(table + ': contagem inconsistente durante a exportação.');
-    }
     if (!data || data.length < pageSize) {
-      if (Number.isInteger(count) && rows.length !== count) {
-        throw new Error(table + ': esperados ' + count + ' registros, lidos ' + rows.length + '.');
+      if (expectedCount !== null && rows.length !== expectedCount) {
+        throw new Error(table + ': esperados ' + expectedCount + ' registros, lidos ' + rows.length + '.');
       }
       break;
     }
