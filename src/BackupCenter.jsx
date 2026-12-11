@@ -36,7 +36,7 @@ const MODULES = [
 ];
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder();
+const decoder = new TextDecoder('utf-8', { fatal: true });
 const PRIMARY_ORDER = {
   pp_alert_dismissals: ['user_id'],
   validity_alert_dismissals: ['user_id', 'lot_id']
@@ -219,11 +219,13 @@ function parseStoredZip(buffer) {
   }
   if (cursor !== eocd) throw new Error('O diretório central contém dados inesperados.');
   localRanges.sort((a, b) => a.start - b.start);
+  if (localRanges[0]?.start !== 0) throw new Error('O ZIP contém dados extras antes da primeira entrada.');
   for (let index = 1; index < localRanges.length; index++) {
-    if (localRanges[index].start < localRanges[index - 1].end) {
-      throw new Error('Entradas ZIP sobrepostas: ' + localRanges[index - 1].name + ' e ' + localRanges[index].name + '.');
+    if (localRanges[index].start !== localRanges[index - 1].end) {
+      throw new Error('Entradas ZIP sobrepostas ou dados extras entre arquivos: ' + localRanges[index - 1].name + ' e ' + localRanges[index].name + '.');
     }
   }
+  if (localRanges[localRanges.length - 1]?.end !== centralOffset) throw new Error('O ZIP contém dados locais extras não listados no diretório central.');
   return files;
 }
 
@@ -400,7 +402,8 @@ export default function BackupCenter({ currentUser }) {
       };
       files.push({ name: 'manifesto.json', bytes: encoder.encode(JSON.stringify(manifest, null, 2)) });
       const archiveBytes = files.reduce((sum, item) => sum + item.bytes.length, 0);
-      if (files.length > 2000 || archiveBytes > 1024 * 1024 * 1024) {
+      const zipOverhead = files.reduce((sum, item) => sum + encoder.encode(item.name).length * 2 + 76, 22);
+      if (files.length > 2000 || archiveBytes + zipOverhead > 1024 * 1024 * 1024) {
         throw new Error('O backup excede os limites desta versão (2.000 arquivos ou 1 GiB).');
       }
       const blob = makeZip(files);
