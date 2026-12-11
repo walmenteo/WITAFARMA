@@ -25,6 +25,15 @@ const TABLES = [
   'witafarma_report_branding'
 ];
 
+const MODULES = [
+  { id: 'handover', label: 'Passagem de Plantão', tables: ['pp_passages', 'pp_messages', 'pp_notices', 'pp_users', 'pp_config_sections', 'pp_config_questions', 'pp_audit_events', 'pp_alert_dismissals'] },
+  { id: 'losses', label: 'Caderno de Perdas', tables: ['app_state', 'medications'] },
+  { id: 'audit', label: 'Auditoria Farmacêutica', tables: ['pp_pharmacy_audit_state'] },
+  { id: 'validity', label: 'Gestão de Validade', tables: ['validity_lots', 'validity_movements', 'validity_alert_settings', 'validity_alert_dismissals'] },
+  { id: 'stock', label: 'Conferência de Estoque', tables: ['pp_monthly_stock_audit', 'pp_monthly_stock_employees', 'pp_monthly_stock_items', 'pp_monthly_stock_periods', 'pp_monthly_stock_rotation'] },
+  { id: 'general', label: 'Dados gerais e configurações', tables: ['witafarma_report_branding'] }
+];
+
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const PRIMARY_ORDER = {
@@ -175,10 +184,13 @@ export default function BackupCenter({ currentUser }) {
   const [error, setError] = useState('');
   const [archive, setArchive] = useState(null);
   const [tableName, setTableName] = useState('');
+  const [moduleId, setModuleId] = useState('handover');
   const [filter, setFilter] = useState('');
   const [verified, setVerified] = useState(false);
 
   const isAdmin = currentUser?.role === 'admin';
+  const selectedModule = MODULES.find(item => item.id === moduleId) || MODULES[0];
+  const moduleTables = selectedModule.tables.filter(name => archive?.tables?.[name]);
   const selectedRows = archive?.tables?.[tableName] || [];
   const filteredRows = useMemo(() => {
     if (!filter.trim()) return selectedRows;
@@ -250,7 +262,10 @@ export default function BackupCenter({ currentUser }) {
       }
       if (Object.keys(tables).length !== manifest.tableCount) throw new Error('A quantidade de tabelas não corresponde ao manifesto.');
       setArchive({ manifest, tables, fileName: file.name });
-      setTableName(manifest.tables?.[0]?.table || '');
+      const availableTables = new Set((manifest.tables || []).map(item => item.table));
+      const firstModule = MODULES.find(module => module.tables.some(name => availableTables.has(name))) || MODULES[0];
+      setModuleId(firstModule.id);
+      setTableName(firstModule.tables.find(name => availableTables.has(name)) || manifest.tables?.[0]?.table || '');
       setVerified(true);
       setStatus('Consulta histórica aberta em memória. Os dados são somente leitura e não são enviados ao Supabase.');
     } catch (e) { setError(e?.message || String(e)); setStatus(''); }
@@ -274,19 +289,44 @@ export default function BackupCenter({ currentUser }) {
       {archive && <div style={{ marginTop: 14 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
           <strong style={{ color: '#087f5b' }}>✓ INTEGRIDADE VERIFICADA — CONSULTA HISTÓRICA</strong>
-          <button className="btn secondary" type="button" onClick={() => { setArchive(null); setVerified(false); setTableName(''); setFilter(''); setStatus('Consulta histórica encerrada.'); }}>Fechar consulta histórica</button>
+          <button className="btn secondary" type="button" onClick={() => { setArchive(null); setVerified(false); setTableName(''); setModuleId('handover'); setFilter(''); setStatus('Consulta histórica encerrada.'); }}>Fechar consulta histórica</button>
         </div>
         <p><b>Arquivo:</b> {archive.fileName}<br/><b>Data:</b> {new Date(archive.manifest.createdAt).toLocaleString('pt-BR')}<br/><b>Tabelas:</b> {archive.manifest.tableCount} · <b>Registros:</b> {archive.manifest.totalRows.toLocaleString('pt-BR')}</p>
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', margin: '14px 0' }}>
-          <select value={tableName} onChange={e => { setTableName(e.target.value); setFilter(''); }} aria-label="Tabela histórica">
-            {archive.manifest.tables.map(item => <option key={item.table} value={item.table}>{item.table} ({item.rowCount})</option>)}
-          </select>
-          <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filtrar registros desta tabela…" />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, margin: '14px 0' }}>
+          <label style={{ display: 'grid', gap: 6, fontWeight: 600 }}>Área do WITAFARMA
+            <select value={moduleId} onChange={e => {
+              const next = MODULES.find(item => item.id === e.target.value) || MODULES[0];
+              setModuleId(next.id);
+              const nextTable = next.tables.find(name => archive.tables[name]);
+              setTableName(nextTable || '');
+              setFilter('');
+            }}>
+              {MODULES.filter(module => module.tables.some(name => archive.tables[name])).map(module => <option key={module.id} value={module.id}>{module.label}</option>)}
+            </select>
+          </label>
+          <label style={{ display: 'grid', gap: 6, fontWeight: 600 }}>Conjunto de dados
+            <select value={tableName} onChange={e => { setTableName(e.target.value); setFilter(''); }} aria-label="Conjunto de dados histórico">
+              {moduleTables.map(name => {
+                const item = archive.manifest.tables.find(entry => entry.table === name);
+                return <option key={name} value={name}>{name} ({item?.rowCount ?? 0})</option>;
+              })}
+            </select>
+          </label>
+          <label style={{ display: 'grid', gap: 6, fontWeight: 600 }}>Pesquisar nesta área
+            <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Digite para filtrar registros…" />
+          </label>
         </div>
-        <p>Exibindo {filteredRows.length} de {selectedRows.length} registros. Visualização somente leitura.</p>
-        <div style={{ maxHeight: 520, overflow: 'auto', border: '1px solid var(--border, #dbe3ec)', borderRadius: 8 }}>
-          {filteredRows.map((row, index) => <pre key={index} style={{ margin: 0, padding: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', borderBottom: '1px solid var(--border, #e2e8f0)', fontSize: 12 }}>{JSON.stringify(row, null, 2)}</pre>)}
-          {!filteredRows.length && <p style={{ padding: 14 }}>Nenhum registro encontrado.</p>}
+        <p><b>{selectedModule.label}</b> · Exibindo {filteredRows.length} de {selectedRows.length} registros. Consulta somente leitura.</p>
+        <div style={{ display: 'grid', gap: 10, maxHeight: 560, overflow: 'auto' }}>
+          {filteredRows.map((row, index) => <article key={row?.id || row?.user_id || row?.lot_id || index} style={{ border: '1px solid var(--border, #dbe3ec)', borderRadius: 10, padding: 14, background: 'var(--panel, #fff)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px 16px' }}>
+              {Object.entries(row || {}).map(([key, value]) => <div key={key} style={{ minWidth: 0 }}>
+                <div style={{ color: 'var(--muted, #64748b)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', overflowWrap: 'anywhere' }}>{key.replace(/_/g, ' ')}</div>
+                <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)}</div>
+              </div>)}
+            </div>
+          </article>)}
+          {!filteredRows.length && <p style={{ padding: 14 }}>Nenhum registro encontrado nesta área.</p>}
         </div>
       </div>}
     </Panel>
