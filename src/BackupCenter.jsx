@@ -379,6 +379,10 @@ export default function BackupCenter({ currentUser }) {
           files.push({ name: fileName, bytes });
           storageInventory.push({ bucket: bucket.name, path, file: fileName, sizeBytes: bytes.length, sha256: await sha256(bytes) });
         }
+        const pathsAfter = (await listBucketFiles(bucket)).sort();
+        if (JSON.stringify([...paths].sort()) !== JSON.stringify(pathsAfter)) {
+          throw new Error('A lista de arquivos do bucket ' + bucket.name + ' mudou durante o backup. Gere novamente.');
+        }
       }
 
       const manifest = {
@@ -395,7 +399,7 @@ export default function BackupCenter({ currentUser }) {
         storageBuckets: storageBucketInventory,
         storageFileCount: storageInventory.length,
         storage: storageInventory,
-        snapshotConsistency: 'Leitura sequencial; contagem exata conferida antes e depois de cada tabela. O Supabase client não oferece snapshot transacional único; alterações de conteúdo sem mudança de contagem durante a exportação não podem ser excluídas.',
+        snapshotConsistency: 'Leitura sequencial; contagem exata conferida antes e depois de cada tabela e lista de caminhos de cada bucket conferida novamente após os downloads. O Supabase client não oferece snapshot transacional único; alterações de conteúdo mantendo a mesma contagem ou o mesmo caminho durante a exportação não podem ser excluídas.',
         redaction: 'Campos de credenciais e segredos foram removidos recursivamente.',
         compression: 'ZIP STORE; arquivos JSON UTF-8 e arquivos binários sem alteração.',
         tables: inventory
