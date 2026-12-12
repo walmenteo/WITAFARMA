@@ -458,6 +458,7 @@ export default function App() {
   const [sections, setSections] = useState(() => normalizeSections(read(KEYS.sections, null)));
   const [questions, setQuestions] = useState(() => normalizeQuestions(read(KEYS.questions, null)));
   const [session, setSession] = useState(() => {
+    if (isOfflineMode()) return { userId: 'u-admin', at: stamp(), unit: 'surgery' };
     try {
       const saved = JSON.parse(sessionStorage.getItem(KEYS.session) || 'null');
       return saved?.unit === 'both' ? { ...saved, unit: null } : saved;
