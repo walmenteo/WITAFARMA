@@ -9,7 +9,7 @@ html = html.replace(/<link\b[^>]*rel=["']modulepreload["'][^>]*>/gi, '');
 const cssTags = [...html.matchAll(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi)];
 for (const match of cssTags) {
   const assetPath = path.join(output, match[1].replace(/^\.\//, '').replace(/^\//, ''));
-  const css = (await readFile(assetPath, 'utf8')).replace(/@import\\s+url\\([^)]*fonts\\.googleapis\\.com[^)]*\\);?/gi, '');
+  const css = (await readFile(assetPath, 'utf8')).replace(/@import\s+url\([^)]*fonts\.googleapis\.com[^)]*\);?/gi, '');
   html = html.replace(match[0], '<style>\n' + css + '\n</style>');
 }
 
