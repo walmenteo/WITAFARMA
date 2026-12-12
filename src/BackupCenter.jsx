@@ -533,69 +533,13 @@ export default function BackupCenter({ currentUser }) {
 
   return <div style={{ maxWidth: 1100, margin: '0 auto' }}>
     <div style={{ marginBottom: 20 }}>
-      <h1 style={{ marginBottom: 6 }}>Backup e consulta histórica</h1>
-      <p style={{ color: 'var(--muted, #64748b)', margin: 0 }}>Proteção dos dados e consulta de cópias anteriores do WITAFARMA.</p>
+      <h1 style={{ marginBottom: 6 }}>Backup do WITAFARMA</h1>
+      <p style={{ color: 'var(--muted, #64748b)', margin: 0 }}>Geração de uma cópia completa dos dados para consulta offline ou recuperação controlada.</p>
     </div>
     <Panel>
       <h2 style={{ marginTop: 0 }}>Gerar backup completo</h2>
-      <p>Exporta as tabelas identificadas na API e os arquivos acessíveis do Supabase Storage. O ZIP inclui manifesto e hashes; se o inventário, a leitura ou a validação falhar, o backup é interrompido.</p>
+      <p>Exporta as tabelas e os arquivos acessíveis do Supabase Storage para um ZIP completo. A consulta desse arquivo será feita no WITAFARMA Offline. O ZIP inclui manifesto e hashes; se o inventário, a leitura ou a validação falhar, o backup é interrompido.</p>
       <button className="btn primary" type="button" disabled={busy} onClick={createBackup}>{busy ? 'Processando…' : 'Gerar e baixar backup ZIP'}</button>
-    </Panel>
-    <Panel>
-      <h2 style={{ marginTop: 0 }}>Abrir consulta histórica</h2>
-      <p>Selecione um ZIP gerado pelo WITAFARMA. O arquivo é validado e aberto apenas nesta sessão do navegador, sem restaurar ou modificar dados atuais.</p>
-      <input type="file" accept=".zip,application/zip" disabled={busy} onChange={event => event.target.files?.[0] && openHistorical(event.target.files[0])} />
-      {archive && <div style={{ marginTop: 14 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
-          <strong style={{ color: '#087f5b' }}>✓ INTEGRIDADE VERIFICADA — CONSULTA HISTÓRICA</strong>
-          <button className="btn secondary" type="button" onClick={() => { setArchive(null); setVerified(false); setTableName(''); setModuleId('handover'); setFilter(''); setStatus('Consulta histórica encerrada; os dados arquivados foram descartados da memória.'); }}>Fechar consulta histórica</button>
-        </div>
-        <p><b>Arquivo:</b> {archive.fileName}<br/><b>Data:</b> {new Date(archive.manifest.createdAt).toLocaleString('pt-BR')}<br/><b>Tabelas:</b> {archive.manifest.tableCount} · <b>Registros:</b> {archive.manifest.totalRows.toLocaleString('pt-BR')}</p>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10, margin: '14px 0' }}>
-          <label style={{ display: 'grid', gap: 6, fontWeight: 600 }}>Área do WITAFARMA
-            <select value={moduleId} onChange={e => {
-              const next = MODULES.find(item => item.id === e.target.value) || MODULES[0];
-              setModuleId(next.id);
-              const nextTable = next.tables.find(name => archive.tables[name]);
-              setTableName(nextTable || '');
-              setFilter('');
-            }}>
-              {MODULES.filter(module => module.tables.some(name => archive.tables[name])).map(module => <option key={module.id} value={module.id}>{module.label}</option>)}
-            </select>
-          </label>
-          <label style={{ display: 'grid', gap: 6, fontWeight: 600 }}>Conjunto de dados
-            <select value={tableName} onChange={e => { setTableName(e.target.value); setFilter(''); }} aria-label="Conjunto de dados histórico">
-              {moduleTables.map(name => {
-                const item = archive.manifest.tables.find(entry => entry.table === name);
-                return <option key={name} value={name}>{name === '__storage__' ? 'Arquivos do Storage' : name} ({archive.tables[name]?.length ?? item?.rowCount ?? 0})</option>;
-              })}
-            </select>
-          </label>
-          <label style={{ display: 'grid', gap: 6, fontWeight: 600 }}>Pesquisar nesta área
-            <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Digite para filtrar registros…" />
-          </label>
-        </div>
-        <p><b>{selectedModule.label}</b> · Exibindo {filteredRows.length} de {selectedRows.length} registros. Consulta somente leitura.</p>
-        <div style={{ display: 'grid', gap: 10, maxHeight: 560, overflow: 'auto' }}>
-          {filteredRows.map((row, index) => <article key={row?.id || row?.user_id || row?.lot_id || index} style={{ border: '1px solid var(--border, #dbe3ec)', borderRadius: 10, padding: 14, background: 'var(--panel, #fff)' }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px 16px' }}>
-              {Object.entries(row || {}).filter(([key]) => key !== 'file').map(([key, value]) => <div key={key} style={{ minWidth: 0 }}>
-                <div style={{ color: 'var(--muted, #64748b)', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', overflowWrap: 'anywhere' }}>{key.replace(/_/g, ' ')}</div>
-                <div style={{ fontSize: 13, overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>{value === null || value === undefined ? '—' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value)}</div>
-              </div>)}
-            </div>
-            {moduleId === 'storage' && archive.storageFiles?.[row.file] && <button className="btn secondary" type="button" style={{ marginTop: 10 }} onClick={() => {
-              const blob = new Blob([archive.storageFiles[row.file]], { type: 'application/octet-stream' });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement('a');
-              link.href = url; link.download = row.path.split('/').pop() || 'arquivo';
-              document.body.appendChild(link); link.click(); link.remove();
-              window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-            }}>Baixar arquivo arquivado</button>}
-          </article>)}
-          {!filteredRows.length && <p style={{ padding: 14 }}>Nenhum registro encontrado nesta área.</p>}
-        </div>
-      </div>}
     </Panel>
     {status && <p role="status" style={{ color: 'var(--muted, #475569)' }}>{status}</p>}
     {error && <div role="alert" style={{ padding: 12, borderRadius: 8, background: '#fff1f0', color: '#b42318' }}>{error}</div>}
