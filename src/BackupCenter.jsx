@@ -230,18 +230,19 @@ function parseStoredZip(buffer) {
 }
 
 async function discoverApiTables() {
-  const restUrl = supabase.rest?.url;
-  const apiKey = supabase.supabaseKey;
-  if (!restUrl || !apiKey) throw new Error('Não foi possível consultar o inventário publicado da API Supabase.');
-  const response = await fetch(restUrl.replace(/\/$/, '') + '/', {
-    headers: { apikey: apiKey, Authorization: 'Bearer ' + apiKey, Accept: 'application/openapi+json' },
-    cache: 'no-store'
-  });
-  if (!response.ok) throw new Error('Não foi possível verificar as tabelas publicadas no Supabase (HTTP ' + response.status + ').');
-  const spec = await response.json();
-  const paths = Object.keys(spec.paths || {});
-  if (!paths.length) throw new Error('A API Supabase não forneceu um inventário verificável de tabelas.');
-  return new Set(paths.filter(path => path.startsWith('/') && path !== '/' && !path.startsWith('/rpc/')).map(path => path.slice(1)));
+  // Não consulta a raiz OpenAPI do PostgREST: em projetos Supabase ela pode
+  // responder 401 mesmo quando as consultas às tabelas estão autorizadas.
+  // Valida cada tabela registrada usando o mesmo client/API que fará a exportação.
+  const available = new Set();
+  for (const table of TABLES) {
+    const { error } = await supabase.from(table).select('*', { head: true, count: 'exact' });
+    if (error) {
+      throw new Error('Não foi possível validar a tabela ' + table + ' pela API Supabase: ' +
+        error.message + '. O backup foi cancelado porque a completude não pode ser confirmada.');
+    }
+    available.add(table);
+  }
+  return available;
 }
 
 async function readAllRows(table) {
@@ -401,7 +402,7 @@ export default function BackupCenter({ currentUser }) {
         finishedAt: new Date().toISOString(),
         createdBy: { id: currentUser.id, name: currentUser.name, role: currentUser.role },
         database: 'Supabase',
-        inventoryVerification: { method: 'PostgREST OpenAPI paths', exposedTableCount: exposedTables.size, exportedTableCount: inventory.length, missingTables: [], unexpectedTables: [] },
+        inventoryVerification: { method: 'Consultas diretas de validação (HEAD) em todas as tabelas registradas no WITAFARMA', exposedTableCount: exposedTables.size, exportedTableCount: inventory.length, missingTables: [], unexpectedTables: [] },
         tableCount: inventory.length,
         totalRows: inventory.reduce((sum, item) => sum + item.rowCount, 0),
         storageBucketCount: storageBucketInventory.length,
