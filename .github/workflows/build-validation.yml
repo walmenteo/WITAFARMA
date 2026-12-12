@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/backup-consulta-historica
+      - feature/witafarma-offline-viewer
   pull_request:
     branches:
       - feature/conferencia-mensal-centro-cirurgico
