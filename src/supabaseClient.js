@@ -2,18 +2,21 @@ import { createClient } from '@supabase/supabase-js';
 
 const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
 
-const supabaseUrl =
+const offlineBuild = env.MODE === 'offline';
+const supabaseUrl = offlineBuild ? 'http://127.0.0.1:9999' : (
   env.VITE_SUPABASE_URL ||
   env.NEXT_PUBLIC_SUPABASE_URL ||
-  'https://rljupoyigwqdwtjbqusu.supabase.co';
+  'https://rljupoyigwqdwtjbqusu.supabase.co'
+);
 
-const supabaseKey =
+const supabaseKey = offlineBuild ? 'offline-local-only' : (
   env.VITE_SUPABASE_ANON_KEY ||
   env.VITE_SUPABASE_PUBLISHABLE_KEY ||
   env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-  'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L';
+  'sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L'
+);
 
-const onlineSupabase = createClient(supabaseUrl, supabaseKey, {
+const onlineSupabase = offlineBuild ? {} : createClient(supabaseUrl, supabaseKey, {
   global: {
     fetch: (input, init = {}) =>
       fetch(input, { ...init, cache: 'no-store' })
