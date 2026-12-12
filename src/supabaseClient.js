@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 
 const env = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env : {};
 
-const offlineBuild = env.MODE === 'offline';
+const offlineBuild = import.meta.env.MODE === 'offline';
 const supabaseUrl = offlineBuild ? 'http://127.0.0.1:9999' : (
   env.VITE_SUPABASE_URL ||
   env.NEXT_PUBLIC_SUPABASE_URL ||
