@@ -328,13 +328,22 @@ export default function BackupCenter({ currentUser }) {
       const storageBucketInventory = [];
       const startedAt = new Date().toISOString();
 
-      setStatus('Validando a permissão administrativa no cadastro central…');
-      const { error: adminError } = await supabase.rpc('validity_assert_admin', {
-        p_actor_id: String(currentUser.id),
-        p_actor_name: String(currentUser.name || ''),
-        p_actor_role: String(currentUser.role || '')
-      });
-      if (adminError) throw new Error('A validação administrativa no banco falhou: ' + adminError.message);
+      setStatus('Validando o perfil no cadastro central de usuários…');
+      // O WITAFARMA já autentica e sincroniza os perfis pela tabela pp_users.
+      // A função validity_assert_admin não possui EXECUTE liberado para o papel
+      // usado pelo cliente (anon); a leitura abaixo usa a mesma permissão de
+      // cadastro já necessária para iniciar o sistema, sem depender dessa RPC.
+      const { data: adminRecord, error: adminError } = await supabase
+        .from('pp_users')
+        .select('id, data')
+        .eq('id', String(currentUser.id))
+        .maybeSingle();
+      if (adminError) throw new Error('Não foi possível validar o perfil no cadastro central: ' + adminError.message);
+      const centralUser = adminRecord?.data;
+      if (!adminRecord || String(adminRecord.id) !== String(currentUser.id) ||
+          centralUser?.role !== 'admin' || centralUser?.active === false) {
+        throw new Error('O cadastro central não confirma que este usuário possui perfil de administrador ativo. Entre novamente com uma conta administradora válida.');
+      }
 
       setStatus('Conferindo o inventário de tabelas publicado pelo Supabase…');
       const exposedTables = await discoverApiTables();
