@@ -53,7 +53,7 @@ export default function OfflineViewer() {
       setArchive(parsed);
       setAppKey(value => value + 1);
     } catch (err) {
-      deactivateOfflineMode();
+      if (!archive) deactivateOfflineMode();
       setError(err?.message || 'Não foi possível abrir este backup.');
     } finally {
       setBusy(false);
