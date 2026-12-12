@@ -1,0 +1,39 @@
+name: Gerar WITAFARMA Offline para consulta de backups
+
+on:
+  push:
+    branches:
+      - feature/witafarma-offline-viewer
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-offline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+      - name: Construir visualizador offline
+        run: npm run build:offline
+      - name: Validar HTML autônomo
+        run: |
+          test -s dist-offline/index.html
+          ! grep -Eq '<(script|link)[^>]+(src|href)="[^"]*(assets/|https?://)' dist-offline/index.html
+      - name: Empacotar visualizador
+        run: cd dist-offline && zip -j ../WITAFARMA-OFFLINE.zip index.html
+      - name: Publicar artefato para download
+        uses: actions/upload-artifact@v4
+        with:
+          name: WITAFARMA-OFFLINE
+          path: WITAFARMA-OFFLINE.zip
+          if-no-files-found: error
+          retention-days: 30
