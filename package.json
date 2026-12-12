@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "build:offline": "vite build --config vite.offline.config.js && node scripts/inline-offline.mjs"
+    "build:offline": "vite build --mode offline --config vite.offline.config.js && node scripts/inline-offline.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
