@@ -4,7 +4,7 @@ import path from 'node:path';
 const output = path.resolve('dist-offline');
 let html = await readFile(path.join(output, 'index.html'), 'utf8');
 
-const cssTags = [...html.matchAll(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi)];
+html = html.replace(/<link\\b[^>]*rel=[\"']modulepreload[\"'][^>]*>/gi, '');\n\nconst cssTags = [...html.matchAll(/<link\b[^>]*href=["']([^"']+\.css)["'][^>]*>/gi)];
 for (const match of cssTags) {
   const assetPath = path.join(output, match[1].replace(/^\.\//, '').replace(/^\//, ''));
   const css = await readFile(assetPath, 'utf8');
