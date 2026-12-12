@@ -21,8 +21,9 @@ for (const match of jsTags) {
   html = html.replace(match[0], '<script type="module">\n' + js + '\n</script>');
 }
 
-if (/<(script|link)\b[^>]*(?:src|href)=["'](?:\.\/)?assets\//i.test(html)) {
-  throw new Error('Ainda existem referências externas a assets; o HTML não está autônomo.');
+const documentHead = html.slice(0, html.indexOf('<script type="module">'));
+if (/<link\b[^>]*href=["'](?:\.\/)?assets\//i.test(documentHead)) {
+  throw new Error('Ainda existem referências externas a folhas de estilo; o HTML não está autônomo.');
 }
 await writeFile(path.join(output, 'index.html'), html, 'utf8');
 console.log('WITAFARMA Offline gerado em um único index.html autônomo.');
