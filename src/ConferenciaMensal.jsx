@@ -46,6 +46,7 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
   const [editingItemId,setEditingItemId] = useState('');
   const [periodEntry,setPeriodEntry] = useState({});
   const [saving,setSaving] = useState(false);
+  const [resetting,setResetting] = useState(false);
   const [skipReason,setSkipReason] = useState('');
   const [anticipationReason,setAnticipationReason] = useState('');
   const [selectedMonth,setSelectedMonth] = useState(todayISO().slice(0,7));
@@ -277,6 +278,46 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
     try{await write(TABLES.items,{...item,active:false,deletedAt:new Date().toISOString(),deletedBy:currentUser?.id||null});if(editingItemId===item.id)resetItemForm();setNotice('Item removido das próximas conferências. O histórico foi preservado.');await load();}
     catch(err){setError('Não foi possível excluir o item: '+err.message);}
   };
+
+  const resetConferenceCycle = async () => {
+    if (!manager || resetting || saving) return;
+    const confirmed = window.confirm(
+      'RESETAR A CONFERÊNCIA SEMANAL DO CENTRO CIRÚRGICO?\n\n' +
+      'Serão apagados: histórico das conferências, auditoria de alterações e cadastro dos funcionários da escala.\n\n' +
+      'Serão preservados: materiais, medicamentos, códigos, apresentações e quantidades mínimas cadastradas.\n\n' +
+      'Esta ação não pode ser desfeita. Deseja continuar?'
+    );
+    if (!confirmed) return;
+
+    clearTimeout(autosaveTimer.current);
+    setResetting(true);
+    setError('');
+    setNotice('');
+    try {
+      const operations = await Promise.all([
+        supabase.from(TABLES.periods).delete().not('id', 'is', null),
+        supabase.from('pp_monthly_stock_audit').delete().not('id', 'is', null),
+        supabase.from(TABLES.employees).delete().not('id', 'is', null),
+        supabase.from('pp_monthly_stock_rotation')
+          .update({ last_employee_id: null, last_employee_name: null, updated_at: new Date().toISOString() })
+          .eq('id', 'global')
+      ]);
+      const failed = operations.find(result => result.error);
+      if (failed?.error) {
+        throw new Error(failed.error.message || 'Uma das operações de limpeza foi recusada.');
+      }
+      setEmployeeUserId('');
+      setPeriodEntry({});
+      resetItemForm();
+      await load();
+      setNotice('Conferência semanal resetada. Histórico e funcionários foram removidos; materiais e medicamentos foram preservados. Cadastre os funcionários para iniciar um novo ciclo.');
+      setTab('cadastros');
+    } catch (err) {
+      setError('Não foi possível concluir o reset integral. Confira o estado da conferência antes de tentar novamente. Detalhe: ' + (err.message || 'erro desconhecido'));
+    } finally {
+      setResetting(false);
+    }
+  };
   const setUnavailable = async (employee,start,end,reason) => {
     if(!manager || !start || !end || end<start) return;
     await write(TABLES.employees,{...employee,unavailable:[...(employee.unavailable||[]),{id:id(),start,end,reason}]});
@@ -345,6 +386,13 @@ export default function ConferenciaMensal({ currentUser, users = [], onConferenc
       </div>}
       {tab==='cadastros'&&<div className="conference-settings-grid">
         {manager?<>
+          <section className="table-wrap" style={{padding:16,marginBottom:18,border:'1px solid #fecaca'}}>
+            <h2>Reiniciar ciclo da conferência</h2>
+            <p className="muted">Apaga o histórico, a auditoria e o cadastro dos funcionários para começar novamente. Os materiais e medicamentos cadastrados serão mantidos.</p>
+            <button className="btn danger" type="button" disabled={resetting||saving} onClick={resetConferenceCycle}>
+              {resetting ? 'Resetando conferência…' : 'Resetar histórico e funcionários'}
+            </button>
+          </section>
           <section className="table-wrap" style={{padding:16,marginBottom:18}}>
             <h2>Funcionários auxiliares</h2>
             <p className="muted">Cadastre somente usuários com perfil Auxiliar. Os nomes ficam em ordem alfabética e cada conta pode ser vinculada uma única vez.</p>

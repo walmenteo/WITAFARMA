@@ -40,6 +40,7 @@ import {
 import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
 import ValidityManagement, { ValidityAlertsPanel } from './ValidityManagement';
 import ConferenciaMensal from './ConferenciaMensal';
+import BackupCenter from './BackupCenter';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
   supabase,
@@ -1440,6 +1441,7 @@ export default function App() {
                   <NavItem icon={<ShieldCheck />} label="Auditoria" active={page === 'audit'} onClick={() => nav('audit')} />
                   <NavItem icon={<Settings2 />} label="Gestão de perguntas" active={page === 'settings'} onClick={() => nav('settings')} />
                   <NavItem icon={<Users />} label="Usuários e acessos" active={page === 'users'} onClick={() => nav('users')} />
+                  {admin && <NavItem icon={<ShieldCheck />} label="Backup e consulta histórica" active={page === 'backup'} onClick={() => nav('backup')} />}
                 </div>
               )}
             </div>
@@ -1784,6 +1786,7 @@ export default function App() {
               cloudConnected={cloudConnected}
             />
           )}
+          {page === 'backup' && admin && <BackupCenter currentUser={current} />}
           {page === 'users' && pharmacist && (
             <UsersPage users={users} setUsers={persistUsers} current={current} />
           )}
@@ -1840,6 +1843,7 @@ function pageTitle(p, kind = 'standard') {
       detail: 'Detalhes da passagem',
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
+      backup: 'Backup e consulta histórica',
       audit: 'Auditoria',
       'auditoria-farmaceutica': 'Configuração da auditoria',
       'auditoria-config': 'Configuração da auditoria',
