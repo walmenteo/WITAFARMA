@@ -49,7 +49,8 @@ import {
   replaceCollection,
   deleteItem,
   fetchDismissals,
-  upsertUserDismissals
+  upsertUserDismissals,
+  isOfflineMode
 } from './supabaseClient';
 import './styles.css';
 
@@ -743,7 +744,7 @@ export default function App() {
 
         hydratedRef.current = true;
         setCloudConnected(true);
-        setCloudLabel('Supabase conectado');
+        setCloudLabel(isOfflineMode() ? 'Consulta offline' : 'Supabase conectado');
       } catch (err) {
         if (cancelled) return;
         hydratedRef.current = true;
@@ -1441,7 +1442,7 @@ export default function App() {
                   <NavItem icon={<ShieldCheck />} label="Auditoria" active={page === 'audit'} onClick={() => nav('audit')} />
                   <NavItem icon={<Settings2 />} label="Gestão de perguntas" active={page === 'settings'} onClick={() => nav('settings')} />
                   <NavItem icon={<Users />} label="Usuários e acessos" active={page === 'users'} onClick={() => nav('users')} />
-                  {admin && <NavItem icon={<ShieldCheck />} label="Backup e consulta histórica" active={page === 'backup'} onClick={() => nav('backup')} />}
+                  {admin && !isOfflineMode() && <NavItem icon={<ShieldCheck />} label="Backup do WITAFARMA" active={page === 'backup'} onClick={() => nav('backup')} />}
                 </div>
               )}
             </div>
@@ -1517,7 +1518,7 @@ export default function App() {
           </div>
           <div className="top-right">
             <span className="prototype-pill">
-              {cloudConnected ? 'SUPABASE CONECTADO' : 'AMBIENTE DE TESTE'}
+              {isOfflineMode() ? 'CONSULTA OFFLINE' : cloudConnected ? 'SUPABASE CONECTADO' : 'AMBIENTE DE TESTE'}
             </span>
             {uiPreferences.navigation === 'side' && (
               <>
@@ -1786,7 +1787,7 @@ export default function App() {
               cloudConnected={cloudConnected}
             />
           )}
-          {page === 'backup' && admin && <BackupCenter currentUser={current} />}
+          {page === 'backup' && admin && !isOfflineMode() && <BackupCenter currentUser={current} />}
           {page === 'users' && pharmacist && (
             <UsersPage users={users} setUsers={persistUsers} current={current} />
           )}
