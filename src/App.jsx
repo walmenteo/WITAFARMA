@@ -41,6 +41,7 @@ import { AuditoriaFarmaceutica } from './AuditoriaFarmaceutica';
 import ValidityManagement, { ValidityAlertsPanel } from './ValidityManagement';
 import ConferenciaMensal from './ConferenciaMensal';
 import BackupCenter from './BackupCenter';
+import OfflineLossBook from './OfflineLossBook';
 import { defaultSections, defaultQuestionGroups } from './defaultConfig';
 import {
   supabase,
@@ -820,6 +821,14 @@ export default function App() {
 
   const nav = (p, kind = 'standard') => {
     if (p === 'losses') {
+      if (isOfflineMode()) {
+        setPage('losses-offline');
+        setSelected(null);
+        setOpenNavGroup('');
+        setPassageMenuOpen(false);
+        setMobile(false);
+        return;
+      }
       openLossBookInOwnTab({
         unit: session?.unit || '',
         tab: 'registrar',
@@ -1788,6 +1797,7 @@ export default function App() {
             />
           )}
           {page === 'backup' && admin && !isOfflineMode() && <BackupCenter currentUser={current} />}
+          {page === 'losses-offline' && isOfflineMode() && <OfflineLossBook />}
           {page === 'users' && pharmacist && (
             <UsersPage users={users} setUsers={persistUsers} current={current} />
           )}
@@ -1844,7 +1854,8 @@ function pageTitle(p, kind = 'standard') {
       detail: 'Detalhes da passagem',
       settings: 'Gestão de perguntas',
       users: 'Usuários e acessos',
-      backup: 'Backup e consulta histórica',
+      backup: 'Backup do WITAFARMA',
+      'losses-offline': 'Caderno de Perdas',
       audit: 'Auditoria',
       'auditoria-farmaceutica': 'Configuração da auditoria',
       'auditoria-config': 'Configuração da auditoria',
