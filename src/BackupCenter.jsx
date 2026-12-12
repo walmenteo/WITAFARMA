@@ -298,6 +298,91 @@ function Panel({ children }) {
   return <section style={{ background: 'var(--panel, #fff)', border: '1px solid var(--border, #dbe3ec)', borderRadius: 14, padding: 20, marginBottom: 18 }}>{children}</section>;
 }
 
+export async function parseBackupArchive(file) {
+  const files = parseStoredZip(await file.arrayBuffer());
+  if (!files['manifesto.json']) throw new Error('O manifesto não existe neste arquivo.');
+  const manifest = JSON.parse(decoder.decode(files['manifesto.json']));
+  if (manifest.format !== 'WITAFARMA_BACKUP' || manifest.formatVersion !== 2 ||
+      !Array.isArray(manifest.tables) || !Array.isArray(manifest.storage) || !Array.isArray(manifest.storageBuckets) ||
+      !manifest.inventoryVerification || manifest.inventoryVerification.exportedTableCount !== manifest.tableCount ||
+      manifest.inventoryVerification.exposedTableCount !== manifest.tableCount ||
+      !Array.isArray(manifest.inventoryVerification.missingTables) || manifest.inventoryVerification.missingTables.length ||
+      !Array.isArray(manifest.inventoryVerification.unexpectedTables) || manifest.inventoryVerification.unexpectedTables.length) {
+    throw new Error('Formato, versão ou estrutura do manifesto não reconhecido.');
+  }
+  if (!Number.isSafeInteger(manifest.tableCount) || !Number.isSafeInteger(manifest.totalRows) ||
+      manifest.tableCount !== manifest.tables.length || manifest.totalRows !== manifest.tables.reduce((sum, item) => sum + item.rowCount, 0)) {
+    throw new Error('Contagens gerais do manifesto não conferem.');
+  }
+  const tables = {};
+  const expectedFiles = new Set(['manifesto.json']);
+  const seenTables = new Set();
+  for (const item of manifest.tables) {
+    if (!item || typeof item.table !== 'string' || seenTables.has(item.table) ||
+        !TABLES.includes(item.table) || !safeArchivePath(item.file) || item.file !== 'dados/' + item.table + '.json') {
+      throw new Error('Manifesto contém tabela duplicada, desconhecida ou caminho inválido.');
+    }
+    if (!Number.isSafeInteger(item.rowCount) || item.rowCount < 0 || item.exportedCount !== item.rowCount ||
+        !Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 0 || !/^[a-f0-9]{64}$/i.test(item.sha256 || '')) {
+      throw new Error('Metadados de integridade inválidos para a tabela ' + item.table + '.');
+    }
+    seenTables.add(item.table);
+    expectedFiles.add(item.file);
+    const bytes = files[item.file];
+    if (!bytes || bytes.length !== item.sizeBytes) throw new Error('Arquivo ausente ou com tamanho divergente: ' + item.file);
+    if (await sha256(bytes) !== item.sha256) throw new Error('Falha SHA-256 em ' + item.table + '.');
+    const rows = JSON.parse(decoder.decode(bytes));
+    if (!Array.isArray(rows) || rows.length !== item.rowCount || item.exportedCount !== item.rowCount) {
+      throw new Error('Contagem divergente na tabela ' + item.table + '.');
+    }
+    tables[item.table] = rows;
+  }
+  if (seenTables.size !== TABLES.length || TABLES.some(name => !seenTables.has(name))) {
+    throw new Error('O backup não contém exatamente todas as tabelas previstas nesta versão.');
+  }
+  const bucketCounts = new Map();
+  for (const bucket of manifest.storageBuckets) {
+    if (!bucket || !safeArchivePath(bucket.name) || typeof bucket.public !== 'boolean' ||
+        !Number.isSafeInteger(bucket.fileCount) || bucket.fileCount < 0 || bucketCounts.has(bucket.name)) {
+      throw new Error('Inventário de bucket inválido ou duplicado no manifesto.');
+    }
+    bucketCounts.set(bucket.name, 0);
+  }
+  const storageRows = [];
+  const seenStoragePaths = new Set();
+  for (const item of manifest.storage) {
+    if (!item || !safeArchivePath(item.bucket) || !safeArchivePath(item.path) ||
+        !safeArchivePath(item.file) || item.file !== 'storage/' + item.bucket + '/' + item.path) {
+      throw new Error('Manifesto contém caminho inválido de arquivo do Storage.');
+    }
+    if (!bucketCounts.has(item.bucket)) throw new Error('Arquivo Storage referencia bucket não inventariado: ' + item.bucket);
+    if (!Number.isSafeInteger(item.sizeBytes) || item.sizeBytes < 0 || !/^[a-f0-9]{64}$/i.test(item.sha256 || '')) {
+      throw new Error('Metadados de integridade inválidos para ' + item.file + '.');
+    }
+    if (seenStoragePaths.has(item.file)) throw new Error('Manifesto contém arquivo Storage duplicado: ' + item.file);
+    seenStoragePaths.add(item.file);
+    bucketCounts.set(item.bucket, bucketCounts.get(item.bucket) + 1);
+    expectedFiles.add(item.file);
+    const bytes = files[item.file];
+    if (!bytes || bytes.length !== item.sizeBytes || await sha256(bytes) !== item.sha256) {
+      throw new Error('Arquivo Storage ausente, alterado ou com tamanho divergente: ' + item.file);
+    }
+    storageRows.push({ bucket: item.bucket, path: item.path, file: item.file, sizeBytes: item.sizeBytes, sha256: item.sha256 });
+  }
+  const actualFiles = Object.keys(files);
+  if (actualFiles.length !== expectedFiles.size || actualFiles.some(name => !expectedFiles.has(name))) {
+    throw new Error('O ZIP contém arquivos extras ou não listados no manifesto.');
+  }
+  if (!Number.isSafeInteger(manifest.storageFileCount) || !Number.isSafeInteger(manifest.storageBucketCount) ||
+      manifest.storageFileCount !== storageRows.length || manifest.storageBucketCount !== manifest.storageBuckets.length ||
+      [...bucketCounts].some(([name, count]) => manifest.storageBuckets.find(bucket => bucket.name === name)?.fileCount !== count)) {
+    throw new Error('Contagem ou inventário de buckets/arquivos do Storage divergente.');
+  }
+  const storageFiles = Object.fromEntries(storageRows.map(item => [item.file, files[item.file]]));
+  tables.__storage__ = storageRows;
+  return { manifest, tables, storageFiles, fileName: file.name };
+}
+
 export default function BackupCenter({ currentUser }) {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
