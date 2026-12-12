@@ -144,7 +144,7 @@ function offlineStorage() {
 export function activateOfflineMode(tables, storageFiles = {}, manifest = null) {
   offlineSnapshot = { tables: tables || {}, storageFiles: storageFiles || {}, manifest };
 }
-export function deactivateOfflineMode() { offlineSnapshot = null; }
+export function deactivateOfflineMode() { offlineSnapshot = { tables: {}, storageFiles: {}, manifest: null }; }
 export function isOfflineMode() { return !!offlineSnapshot; }
 
 export const supabase = new Proxy({}, {
