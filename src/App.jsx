@@ -520,8 +520,12 @@ export default function App() {
   useEffect(() => save(KEYS.sections, sections), [sections]);
   useEffect(() => save(KEYS.questions, questions), [questions]);
   useEffect(() => {
-    if (session) sessionStorage.setItem(KEYS.session, JSON.stringify(session));
-    else sessionStorage.removeItem(KEYS.session);
+    try {
+      if (session) sessionStorage.setItem(KEYS.session, JSON.stringify(session));
+      else sessionStorage.removeItem(KEYS.session);
+    } catch {
+      // A consulta offline também funciona quando o navegador bloqueia storage em file://.
+    }
   }, [session]);
   useEffect(() => save('pp_alert_dismissals_v1', dismissedAlerts), [dismissedAlerts]);
   useEffect(() => save('pp_audit_v1', auditEvents), [auditEvents]);
