@@ -25,5 +25,8 @@ const documentHead = html.slice(0, html.indexOf('<script type="module">'));
 if (/<link\b[^>]*href=["'](?:\.\/)?assets\//i.test(documentHead)) {
   throw new Error('Ainda existem referências externas a folhas de estilo; o HTML não está autônomo.');
 }
+if (html.includes('rljupoyigwqdwtjbqusu.supabase.co') || html.includes('sb_publishable_83-jFhV4ILNGXGp0sH_q8Q_P7sadK_L') || html.includes('fonts.googleapis.com')) {
+  throw new Error('O pacote offline ainda contém referência ao Supabase de produção ou a fonte remota.');
+}
 await writeFile(path.join(output, 'index.html'), html, 'utf8');
 console.log('WITAFARMA Offline gerado em um único index.html autônomo.');
